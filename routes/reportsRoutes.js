@@ -1,5 +1,9 @@
 import { distanceController } from "../controller/distanceController.js";
 import {
+    durationDeviceDetailController,
+    durationReportController,
+} from "../controller/durationController.js";
+import {
     idleReportController,
     idleDeviceDetailController,
 } from "../controller/idleController.js";
@@ -542,5 +546,264 @@ reportsRoutes.post("/tripReports", Auth, tripReportController);
  *         description: No device found
  */
 reportsRoutes.post("/tripDeviceDetail", Auth, tripDeviceDetailController);
+
+/**
+ * @swagger
+ * /api/report/durationReports:
+ *   post:
+ *     summary: Duration report summary (running, idle, stop, inactive durations and distance) per device, without child data
+ *     tags: [Reports]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId, FromTime, ToTime]
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 format: uuid
+ *                 example: d20b5f31-6ddc-4345-9405-e19cc5a78697
+ *               deviceId:
+ *                 description: Optional. Array or comma separated ids. If omitted, all devices of the user are returned.
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 example: [11, 12]
+ *               FromTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-11-27 00:00:01"
+ *               ToTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-12-04 23:59:59"
+ *     responses:
+ *       200:
+ *         description: Success
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: Success
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     from:
+ *                       type: string
+ *                       example: "2026-11-18 10:00:00"
+ *                     to:
+ *                       type: string
+ *                       example: "2026-12-04 23:59:59"
+ *                     total_distance_km:
+ *                       type: string
+ *                       example: "42.35"
+ *                     devices:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           device_id:
+ *                             type: integer
+ *                             example: 1052
+ *                           vehicle_no:
+ *                             type: string
+ *                             example: DL12CS6645
+ *                           running_duration:
+ *                             type: string
+ *                             example: "01:25:10"
+ *                           idle_duration:
+ *                             type: string
+ *                             example: "00:08:33"
+ *                           stop_duration:
+ *                             type: string
+ *                             example: "00:45:00"
+ *                           inactive_duration:
+ *                             type: string
+ *                             example: "00:12:16"
+ *                           total_distance_km:
+ *                             type: string
+ *                             example: "42.35"
+ *                           Total:
+ *                             type: number
+ *                             example: 42.35
+ *                           daily:
+ *                             type: array
+ *                             items:
+ *                               type: object
+ *                               properties:
+ *                                 Date:
+ *                                   type: string
+ *                                   example: "2026-11-27T00:00:01"
+ *                                 ToDate:
+ *                                   type: string
+ *                                   example: "2026-11-27T23:59:59"
+ *                                 Distance:
+ *                                   type: number
+ *                                   example: 0
+ *                                 running_duration:
+ *                                   type: string
+ *                                   example: "00:00:00"
+ *                                 idle_duration:
+ *                                   type: string
+ *                                   example: "00:00:00"
+ *                                 stop_duration:
+ *                                   type: string
+ *                                   example: "00:00:00"
+ *                                 inactive_duration:
+ *                                   type: string
+ *                                   example: "23:59:59"
+ *       400:
+ *         description: Validation error
+ *       404:
+ *         description: No device found
+ *       500:
+ *         description: Server error
+ */
+reportsRoutes.post("/durationReports", Auth, durationReportController);
+
+/**
+ * @swagger
+ * /api/report/durationDeviceDetail:
+ *   post:
+ *     summary: Day-wise duration and distance breakdown of one device, paginated, called when a device row is clicked
+ *     tags: [Reports]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId, deviceId, FromTime, ToTime]
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 format: uuid
+ *                 example: d20b5f31-6ddc-4345-9405-e19cc5a78697
+ *               deviceId:
+ *                 description: Exactly one device id.
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 example: [12]
+ *               page:
+ *                 type: integer
+ *                 default: 1
+ *                 example: 1
+ *               limit:
+ *                 description: Events per page (max 200).
+ *                 type: integer
+ *                 default: 50
+ *                 example: 50
+ *               FromTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-11-27 00:00:01"
+ *               ToTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-12-04 23:59:59"
+ *     responses:
+ *       200:
+ *         description: Success
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: Success
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     from:
+ *                       type: string
+ *                     to:
+ *                       type: string
+ *                     device_id:
+ *                       type: integer
+ *                       example: 12
+ *                     vehicle_no:
+ *                       type: string
+ *                       example: DL8CAS3463
+ *                     running_duration:
+ *                       type: string
+ *                       example: "01:25:10"
+ *                     idle_duration:
+ *                       type: string
+ *                       example: "00:08:33"
+ *                     stop_duration:
+ *                       type: string
+ *                       example: "00:45:00"
+ *                     inactive_duration:
+ *                       type: string
+ *                       example: "00:12:16"
+ *                     total_distance_km:
+ *                       type: string
+ *                       example: "42.35"
+ *                     pagination:
+ *                       type: object
+ *                       properties:
+ *                         page:
+ *                           type: integer
+ *                         limit:
+ *                           type: integer
+ *                         total:
+ *                           type: integer
+ *                         total_pages:
+ *                           type: integer
+ *                         has_next:
+ *                           type: boolean
+ *                         has_prev:
+ *                           type: boolean
+ *                     durations:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           Date:
+ *                             type: string
+ *                             example: "2026-11-27T00:00:01"
+ *                           ToDate:
+ *                             type: string
+ *                             example: "2026-11-27T23:59:59"
+ *                           Distance:
+ *                             type: number
+ *                             example: 0
+ *                           running_duration:
+ *                             type: string
+ *                             example: "01:25:10"
+ *                           idle_duration:
+ *                             type: string
+ *                             example: "00:08:33"
+ *                           stop_duration:
+ *                             type: string
+ *                             example: "00:45:00"
+ *                           inactive_duration:
+ *                             type: string
+ *                             example: "00:12:16"
+ *       400:
+ *         description: Validation error (exactly one deviceId is required)
+ *       404:
+ *         description: No device found
+ *       500:
+ *         description: Server error
+ */
+reportsRoutes.post("/durationDeviceDetail", Auth, durationDeviceDetailController);
 
 export default reportsRoutes;
