@@ -1,4 +1,5 @@
 import { distanceController } from "../controller/distanceController.js";
+import { dayWiseDurationReportController } from "../controller/dayWiseDurationController.js";
 import {
     durationDeviceDetailController,
     durationReportController,
@@ -805,5 +806,149 @@ reportsRoutes.post("/durationReports", Auth, durationReportController);
  *         description: Server error
  */
 reportsRoutes.post("/durationDeviceDetail", Auth, durationDeviceDetailController);
+
+/**
+ * @swagger
+ * /api/report/dayWiseDurationReport:
+ *   post:
+ *     summary: Day-wise duration and distance report across selected devices, paginated
+ *     tags: [Reports]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId, FromTime, ToTime]
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 format: uuid
+ *                 example: d20b5f31-6ddc-4345-9405-e19cc5a78697
+ *               deviceId:
+ *                 description: Optional. Array or comma separated device ids. If omitted, all devices of the user are returned.
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 example: [1052, 2892, 1021, 994, 3071, 2995, 999, 1064, 995]
+ *               FromTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-08-01 00:00:01"
+ *               ToTime:
+ *                 description: "YYYY-MM-DD, YYYY-MM-DD HH:mm, or YYYY-MM-DD HH:mm:ss"
+ *                 type: string
+ *                 example: "2026-12-05 23:59:59"
+ *               page:
+ *                 description: Page number, starts from 1.
+ *                 type: integer
+ *                 default: 1
+ *                 example: 1
+ *               limit:
+ *                 description: Rows per page (max 200).
+ *                 type: integer
+ *                 default: 50
+ *                 example: 50
+ *     responses:
+ *       200:
+ *         description: Success
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: Success
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     from:
+ *                       type: string
+ *                       example: "2026-08-01 00:00:01"
+ *                     to:
+ *                       type: string
+ *                       example: "2026-12-05 23:59:59"
+ *                     running_duration:
+ *                       type: string
+ *                       example: "12:45:10"
+ *                     idle_duration:
+ *                       type: string
+ *                       example: "02:18:33"
+ *                     stop_duration:
+ *                       type: string
+ *                       example: "18:45:00"
+ *                     inactive_duration:
+ *                       type: string
+ *                       example: "04:12:16"
+ *                     total_distance_km:
+ *                       type: string
+ *                       example: "342.85"
+ *                     pagination:
+ *                       type: object
+ *                       properties:
+ *                         page:
+ *                           type: integer
+ *                           example: 1
+ *                         limit:
+ *                           type: integer
+ *                           example: 50
+ *                         total:
+ *                           type: integer
+ *                           example: 1143
+ *                         total_pages:
+ *                           type: integer
+ *                           example: 23
+ *                         has_next:
+ *                           type: boolean
+ *                           example: true
+ *                         has_prev:
+ *                           type: boolean
+ *                           example: false
+ *                     durations:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           device_id:
+ *                             type: integer
+ *                             example: 1052
+ *                           vehicle_no:
+ *                             type: string
+ *                             example: DL12CS6645
+ *                           Date:
+ *                             type: string
+ *                             example: "2026-08-01T00:00:01"
+ *                           ToDate:
+ *                             type: string
+ *                             example: "2026-08-01T23:59:59"
+ *                           Distance:
+ *                             type: number
+ *                             example: 24.5
+ *                           running_duration:
+ *                             type: string
+ *                             example: "01:25:10"
+ *                           idle_duration:
+ *                             type: string
+ *                             example: "00:08:33"
+ *                           stop_duration:
+ *                             type: string
+ *                             example: "00:45:00"
+ *                           inactive_duration:
+ *                             type: string
+ *                             example: "21:41:16"
+ *       400:
+ *         description: Validation error
+ *       404:
+ *         description: No device found
+ *       500:
+ *         description: Server error
+ */
+reportsRoutes.post("/dayWiseDurationReport", Auth, dayWiseDurationReportController);
 
 export default reportsRoutes;
