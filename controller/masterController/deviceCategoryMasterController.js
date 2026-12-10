@@ -1,0 +1,30 @@
+import ResponseService from "../../utils/httpService.js";
+import { respond } from "../../utils/portalHelpers.js";
+import * as svc from "../../services/masterService/deviceCategoryMasterService.js";
+
+/** Lists active device categories. */
+export const GetDeviceCategoryList = async (_req, res) => {
+  try {
+    return ResponseService.success(res, "Device categories fetched successfully", await svc.getDeviceCategoryList());
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
+/** Creates a device category. */
+export const AddDeviceCategoryData = async (req, res) => {
+  try {
+    return respond(res, await svc.addDeviceCategory(req.body));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
+/** Updates a device category. */
+export const UpdateDeviceCategoryData = async (req, res) => {
+  try {
+    return respond(res, await svc.updateDeviceCategory(req.body));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};

@@ -5,7 +5,7 @@ import { menuModel, moduleModel } from "../models/index.js";
 
 const Create = async (req, res) => {
     try {
-        const { module_id, name, url, icon, status } = req.body;
+        const { module_id, parent_menu_id, name, url, icon, status } = req.body;
         if (!(module_id)) return ResponseService.badRequest(res, 'Valid module id is required');
         if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Menu name is required');
 
@@ -19,6 +19,7 @@ const Create = async (req, res) => {
 
         const menu = await menuModel.create({
             module_id,
+            parent_menu_id: parent_menu_id || null,
             name: name.trim(),
             url: url?.trim() || null,
             status: status ?? true,
@@ -57,7 +58,7 @@ const update = async (req, res) => {
         const menu = await menuModel.findOne({ where: { id, is_deleted: false } });
         if (!menu) return ResponseService.notFound(res, 'Menu not found');
 
-        const { name, url, icon, status } = req.body;
+        const { name, url, icon, status, parent_menu_id } = req.body;
         if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Menu name is required');
 
         const duplicate = await menuModel.findOne({
@@ -67,6 +68,7 @@ const update = async (req, res) => {
 
         await menu.update({
             name: name.trim(),
+            parent_menu_id: parent_menu_id !== undefined ? (parent_menu_id || null) : menu.parent_menu_id,
             url: url !== undefined ? (url?.trim() || null) : menu.url,
             status: status ?? menu.status,
             icon: icon !== undefined ? (icon|| null) : menu.icon,

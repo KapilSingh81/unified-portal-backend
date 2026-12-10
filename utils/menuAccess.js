@@ -1,4 +1,4 @@
-import { menuModel, moduleModel, domainModel } from "../models/index.js";
+import { menuModel, moduleModel } from "../models/index.js";
 
 export const findCompanyMenus = (companyId, menuIds) =>
     menuModel.findAll({

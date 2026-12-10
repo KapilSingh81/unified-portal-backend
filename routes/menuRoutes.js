@@ -1,8 +1,31 @@
 import express from 'express';
 import { Create, deleteMenu, List, update } from '../controller/menuController.js';
+import { MyMenus } from '../controller/portelMenuContoller.js';
 import Auth from '../middleware/auth.js';
 
 const menuRouter = express.Router();
+
+/**
+ * @swagger
+ * /api/menu/my-menus:
+ *   get:
+ *     summary: Get permitted menus for the logged-in user (optionally filtered by module_id)
+ *     tags: [Menu]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: module_id
+ *         required: false
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Permitted menu tree
+ */
+menuRouter.get('/my-menus', Auth, MyMenus);
+menuRouter.get('/my-menus/:module_id', Auth, MyMenus);
 
 /**
  * @swagger

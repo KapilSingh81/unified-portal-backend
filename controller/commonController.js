@@ -1,7 +1,6 @@
 import { literal, Op } from "sequelize";
 import { companyModel } from "../models/companyModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
-import { domainModel } from "../models/domainModel.js";
 import { moduleModel } from "../models/moudleModel.js";
 import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
@@ -45,29 +44,10 @@ export const roleDDList = async (req, res) => {
     }
 };
 
-export const domainDDList = async (req, res) => {
-    try {
-        const domains = await domainModel.findAll({
-            where: { is_deleted: false, status: true },
-            order: [['name', 'ASC']],
-            attributes: ['id', 'name'],
-        });
-        return ResponseService.success(res, 'Success', domains);
-    } catch (error) {
-        console.error(error.message);
-        return ResponseService.error(res, error.message);
-    }
-};
-
 export const moduleDDList = async (req, res) => {
     try {
-        const { domain_id } = req.params;
-        if (!(domain_id)) {
-            return ResponseService.badRequest(res, 'Valid domain id is required');
-        }
-
         const modules = await moduleModel.findAll({
-            where: { domain_id, is_deleted: false, status: true },
+            where: { is_deleted: false, status: true },
             order: [['name', 'ASC']],
             attributes: ['id', 'name'],
         });

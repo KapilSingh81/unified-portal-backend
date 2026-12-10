@@ -1,25 +1,62 @@
 import ResponseService from "../utils/httpService.js";
 import { roleModel, moduleModel, menuModel } from "../models/index.js";
+import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
+import { isUuid } from "../utils/validate.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 
-export const buildUserMenus = async (userId, roleId) => {
+export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const role = await roleModel.findOne({ where: { id: roleId, is_deleted: false }, raw: true });
     if (!role) return null;
     const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
 
+    if (!moduleId) {
+        const defaultMenus = [
+            {
+                id: 'applications',
+                label: 'Applications',
+                route: '/portal',
+                iconPath: 'fa-solid fa-table-cells-large',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: false,
+                can_edit: false,
+                can_delete: false,
+            },
+        ];
+        return { is_admin: isAdmin, menus: defaultMenus, modules: defaultMenus };
+    }
+
     const modules = await moduleModel.findAll({
-        where: { is_deleted: false, is_portal: true },
+        where: { id: moduleId, is_deleted: false, status: true },
         attributes: ['id', 'name', 'url', 'icon'],
         order: [['name', 'ASC']],
         raw: true,
     });
+    if (!modules.length) {
+        return { notFound: true };
+    }
+
+    if (!isAdmin) {
+        const now = new Date();
+        const payments = await userModulePaymentModel.findAll({
+            where: { user_id: userId, module_id: moduleId, is_paid: true },
+            attributes: ['expires_at'],
+            raw: true,
+        });
+        const hasActivePayment = payments.some((p) => !p.expires_at || new Date(p.expires_at) > now);
+        if (!hasActivePayment) {
+            return { paymentRequired: true, module: modules[0], is_admin: false, menus: [], modules: [] };
+        }
+    }
+
     const moduleIds = modules.map((m) => m.id);
 
     const menus = moduleIds.length
         ? await menuModel.findAll({
-            where: { is_deleted: false, module_id: moduleIds },
+            where: { is_deleted: false, status: true, module_id: moduleIds },
             attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id'],
             order: [['name', 'ASC']],
             raw: true,
@@ -34,7 +71,9 @@ export const buildUserMenus = async (userId, roleId) => {
     const menuById = new Map(menus.map((m) => [m.id, m]));
     const visible = new Set();
     for (const m of menus) {
-        if (!isAdmin && !effective.get(m.id)?.can_view) continue;
+        const p = effective.get(m.id);
+        const hasAny = isAdmin || (p && FLAGS.some((f) => p[f]));
+        if (!hasAny) continue;
         visible.add(m.id);
         let parentId = m.parent_menu_id;
         while (parentId && menuById.has(parentId) && !visible.has(parentId)) {
@@ -58,7 +97,7 @@ export const buildUserMenus = async (userId, roleId) => {
         }
     }
 
-    // shape that the sidebar (MenuItem) already understands
+    // shape that the sidebar (MenuItem) understands
     const toItem = (m) => ({
         id: m.id,
         label: m.name,
@@ -82,13 +121,42 @@ export const buildUserMenus = async (userId, roleId) => {
                 : { id: m.id, label: m.name, route: m.url ?? undefined, iconPath: m.icon ?? undefined };
         });
 
-    return { is_admin: isAdmin, modules: data };
+    const roots = rootsByModule.get(moduleId) ?? [];
+    const moduleMenus = roots.length
+        ? roots.map(toItem)
+        : (!modulesWithMenus.has(moduleId) && modules[0].url
+            ? [{
+                id: modules[0].id,
+                label: modules[0].name,
+                route: modules[0].url,
+                iconPath: modules[0].icon ?? undefined,
+                can_view: true,
+                can_add: isAdmin,
+                can_edit: isAdmin,
+                can_delete: isAdmin,
+            }]
+            : []);
+
+    return {
+        is_admin: isAdmin,
+        module: modules[0],
+        menus: moduleMenus,
+        modules: data,
+    };
 };
 
 const MyMenus = async (req, res) => {
     try {
-        const result = await buildUserMenus(req.userId, req.roleId);
+        const moduleId = req.query.module_id || req.params.module_id || null;
+        if (moduleId && !isUuid(moduleId)) {
+            return ResponseService.badRequest(res, 'Valid module id is required');
+        }
+        const result = await buildUserMenus(req.userId, req.roleId, moduleId);
         if (!result) return ResponseService.notFound(res, 'Role not found');
+        if (result.notFound) return ResponseService.notFound(res, 'Module not found');
+        if (result.paymentRequired) {
+            return ResponseService.forbidden(res, 'Please complete the payment to use this module');
+        }
         return ResponseService.success(res, 'Success', result);
     } catch (error) {
         console.error('MyMenus error:', error);

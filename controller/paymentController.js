@@ -18,8 +18,8 @@ const Dashboard = async (req, res) => {
         const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
 
         const modules = await moduleModel.findAll({
-            where: { is_deleted: false, is_portal: false },
-            attributes: ['id', 'domain_id', 'name', 'url', 'icon'],
+            where: { is_deleted: false, status: true },
+            attributes: ['id', 'name', 'url', 'icon'],
             order: [['name', 'ASC']],
             raw: true,
         });
@@ -27,7 +27,7 @@ const Dashboard = async (req, res) => {
 
         const allMenus = moduleIds.length
             ? await menuModel.findAll({
-                where: { is_deleted: false, module_id: moduleIds },
+                where: { is_deleted: false, status: true, module_id: moduleIds },
                 attributes: ['id', 'module_id'],
                 raw: true,
             })
@@ -62,7 +62,7 @@ const Dashboard = async (req, res) => {
                 const paid = !!p.is_paid;
 
                 const entry = {
-                    active: paid && notExpired, 
+                    active: paid && notExpired,
                     paid,
                     starts_at: p.starts_at ?? null,
                     expires_at: p.expires_at ?? null,
