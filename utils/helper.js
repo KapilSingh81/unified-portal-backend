@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../config/load-env.js";
 import { roleModel, userModel } from "../models/index.js";
 import { sequelize } from "../config/db.config.js";
 import { QueryTypes } from "sequelize";

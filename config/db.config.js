@@ -1,5 +1,5 @@
 import { Sequelize } from "sequelize";
-import "dotenv/config";
+import "./load-env.js";
 
 export const sequelize = new Sequelize(
   process.env.DB_DATABASE,

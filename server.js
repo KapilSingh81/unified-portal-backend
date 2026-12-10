@@ -1,6 +1,8 @@
 import express from "express";
+import inventoryPortalRoutes from "./routes/inventoryPortalRoutes.js";
 import cors from "cors";
-import "dotenv/config";
+import { devicePaths, nativeDeviceRoutes } from "./routes/deviceRoutes.js";
+import "./config/load-env.js";
 import { connectDB } from "./config/db.config.js";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.config.js";
@@ -26,9 +28,33 @@ import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
 
 const app = express();
 
-app.use(express.json());
 app.use(cors());
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+const deviceConfig = {
+    connectionString: process.env.VAHAN_DEVICE_SQL_CONNECTION_STRING ?? process.env.ConnectionStrings__SqlCon,
+    jwtKey: process.env.VAHAN_DEVICE_JWT_KEY,
+    issuer: process.env.VAHAN_DEVICE_JWT_ISSUER,
+    audience: process.env.VAHAN_DEVICE_JWT_AUDIENCE,
+};
+const deviceEnabled = Object.values(deviceConfig).every(Boolean);
+if (deviceEnabled) {
+    app.use("/api/Device", nativeDeviceRoutes(deviceConfig));
+}
+app.use(express.json());
+
+const apiDocumentation = deviceEnabled ? {
+    ...swaggerSpec,
+    tags: [{ name: "Device", description: "VahanGPS device and inventory reads" }, ...(swaggerSpec.tags ?? [])],
+    paths: { ...devicePaths, ...swaggerSpec.paths },
+    components: {
+        ...swaggerSpec.components,
+        securitySchemes: {
+            ...swaggerSpec.components?.securitySchemes,
+            deviceBearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+        },
+    },
+} : swaggerSpec;
+app.get("/api-docs/openapi.json", (_req, res) => res.json(apiDocumentation));
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(null, { swaggerOptions: { url: "./openapi.json" } }));
 
 app.get("/", (req, res) => res.send("Api is working"));
 app.use('/api/company', companyRouter);
@@ -42,6 +68,7 @@ app.use("/api/role-menu", roleMenuRouter);
 app.use("/api/role-permission", rolePermissionRouter);
 app.use("/api/log", logRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/inventory", inventoryPortalRoutes);
 app.use("/api/common", commonRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/user-permission', userPermissionRouter);
