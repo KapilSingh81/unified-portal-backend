@@ -1,3 +1,4 @@
+import XLSX from "xlsx";
 import ResponseService from "../../utils/httpService.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/orderBillingService/walletService.js";
@@ -50,8 +51,42 @@ export const GetUserWalletLedger = async (req, res) => {
 };
 
 /** Lists filtered wallet transactions for customers. */
+function validCustomerId(value) {
+  return value == null || value === "" ||
+    (typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value));
+}
+
+export const GetAccountCustomers = async (req, res) => {
+  try {
+    return ResponseService.success(res, "Account customers fetched", await svc.getAccountCustomers(req.actor));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
+export const ExportAccountTransactions = async (req, res) => {
+  try {
+    if (!validCustomerId(req.body?.CustomerId)) return ResponseService.badRequest(res, "Invalid customer");
+    const { Data } = await svc.getCustomerTransactions(req.body, req.actor, { exportAll: true });
+    const rows = Data.map((r, i) => [
+      i + 1, r.transaction_time ? new Date(r.transaction_time) : null, r.org_name || r.first_name || "",
+      r.credit_amount ?? r.amount ?? null, r.transaction_status, r.entry_status, r.description, r.transaction_id,
+    ]);
+    const workbook = XLSX.utils.book_new();
+    const worksheet = XLSX.utils.aoa_to_sheet([
+      ["S.No.", "Transaction Date", "Name", "Amount", "Payment Status", "Action Status", "Description", "Transaction ID"],
+      ...rows,
+    ], { cellDates: true });
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Accounts");
+    return res.attachment("accounts.xlsx").send(XLSX.write(workbook, { bookType: "xlsx", type: "buffer" }));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
 export const GetCustomerTransactions = async (req, res) => {
   try {
+    if (!validCustomerId(req.body?.CustomerId)) return ResponseService.badRequest(res, "Invalid customer");
     return ResponseService.success(res, "Wallet transactions fetched", await svc.getCustomerTransactions(req.body, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);

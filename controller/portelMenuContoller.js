@@ -63,6 +63,14 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         })
         : [];
 
+    if (modules[0].name === 'Inventory Section') {
+        const order = new Map([
+            'Upload Device', 'Devices', 'Inventory', 'Backend Master', 'Product Type Master',
+            'Product Master', 'Device Make Master', 'Device Make Model Master', 'Sim Profile Master',
+        ].map((name, index) => [name, index]));
+        menus.sort((a, b) => (order.get(a.name) ?? order.size) - (order.get(b.name) ?? order.size));
+    }
+
     const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
     const flagsOf = (menuId) =>
         Object.fromEntries(FLAGS.map((f) => [f, isAdmin ? true : (effective.get(menuId)?.[f] ?? false)]));

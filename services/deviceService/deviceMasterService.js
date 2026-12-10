@@ -17,6 +17,34 @@ import { updateSimDetailsByIccid } from "../../utils/taisysClient.js";
 export const isAlphaNum = (s) => /^[a-zA-Z0-9]+$/.test(s);
 export const isDigits = (s) => /^[0-9]+$/.test(s);
 
+export async function validateDeviceUploadOptions(options) {
+  const [match] = await sequelize.query(
+    `SELECT 1 AS valid
+       FROM master_device_make_model model
+       JOIN master_device_make make ON make.pk_device_make_id = model.fk_device_make_id
+       CROSS JOIN store_device_subcategory product
+       CROSS JOIN sim_integrator_master sim
+       CROSS JOIN Backend_Master backend
+      WHERE model.pk_device_model_id = :fk_device_model_id AND model.is_deleted = 0
+        AND make.pk_device_make_id = :fk_device_make_id AND make.is_deleted = 0
+        AND product.pk_device_subcategory_id = :fk_device_type_id
+        AND sim.integrator_code = :fk_sim_type_id AND backend.BackendId = :fk_backend_id`,
+    { replacements: options, type: QueryTypes.SELECT }
+  );
+  return !!match;
+}
+
+export async function addStockDevice(input, options, actor) {
+  const { uid, imei, iccid } = input;
+  if (![uid, imei, iccid].every((value) => typeof value === "string")) {
+    return { status: 400, message: "UID, IMEI and ICCID are required" };
+  }
+  if (!/^(?:[a-z0-9]{13}|[a-z0-9]{15})$/i.test(uid.trim()) ||
+      !/^\d{15}$/.test(imei.trim()) || !/^[a-z0-9]{19,20}$/i.test(iccid.trim())) {
+    return { status: 400, message: "Check UID, IMEI and ICCID format" };
+  }
+  return addDevice({ uid, imei, iccid, ...options }, actor, { newStock: true });
+}
 /** Computes human-readable SIM validity duration string. */
 export const computeSimDuration = (activatedDate, validTillDate) => {
   if (!activatedDate || !validTillDate) return "";
@@ -52,7 +80,7 @@ export const getPlanActionForSim = async (sim) => {
   });
 };
 
-export const addDevice = async (dto, actor) => {
+export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   const uid = String(dto.uid || "").trim();
   const imei = String(dto.imei || "").trim();
   const iccid = String(dto.iccid || "").trim();
@@ -84,7 +112,7 @@ export const addDevice = async (dto, actor) => {
         iccid,
         company_id: targetCompanyId,
         user_id: ownerUserId,
-        assigned_by_user_id: actor.userId,
+        assigned_by_user_id: newStock ? null : actor.userId,
         fk_device_type_id: dto.fk_device_type_id ?? null,
         fk_device_make_id: dto.fk_device_make_id ?? null,
         fk_device_model_id: dto.fk_device_model_id ?? null,
@@ -236,6 +264,7 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
   const imeiSet = new Set(existingImeis.map((x) => x.imei));
   const iccidSet = new Set(existingIccids.map((x) => x.iccid));
 
+  const seen = { uid: new Set(), imei: new Set(), iccid: new Set() };
   for (const item of items) {
     const errs = [];
     if (![13, 15].includes(item.uid.length) || !isAlphaNum(item.uid)) errs.push("Invalid UID");
@@ -244,7 +273,12 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
     if (uidSet.has(item.uid)) errs.push("Duplicate UID");
     if (imeiSet.has(item.imei)) errs.push("Duplicate IMEI");
     if (iccidSet.has(item.iccid)) errs.push("Duplicate ICCID");
+    for (const [key, values] of Object.entries(seen)) {
+      const identifier = item[key].toUpperCase();
+      if (identifier && values.has(identifier)) errs.push("Duplicate " + key.toUpperCase() + " in file");
+    }
     if (errs.length) item.remarks = errs.join(", ");
+    else for (const [key, values] of Object.entries(seen)) values.add(item[key].toUpperCase());
   }
 
   return {
@@ -275,7 +309,7 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
           ref_no: item.ref_no,
           company_id: item.company_id,
           user_id: item.user_id,
-          assigned_by_user_id: actor.userId,
+          assigned_by_user_id: null,
           fk_device_type_id: item.fk_device_type_id,
           fk_device_make_id: item.fk_device_make_id,
           fk_device_model_id: item.fk_device_model_id,
@@ -329,7 +363,7 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
   };
 };
 
-export const getDeviceList = async (dto = {}, actor) => {
+export const getDeviceList = async (dto = {}, actor, { exportAll = false } = {}) => {
   const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
   if (!allowedIds) return { Data: [], TotalCount: 0, PageNumber: 1, PageSize: 25 };
 
@@ -368,17 +402,17 @@ export const getDeviceList = async (dto = {}, actor) => {
   );
 
   const rows = await sequelize.query(
-    `SELECT d.*,
+    `SELECT d.*, CASE WHEN d.is_active = 0 THEN 'Inactive' WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
             s.first_sim, s.first_tsp, s.first_status, s.second_sim, s.second_tsp, s.second_status,
             s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code,
-            si.integrator_name,
+            si.integrator_name, upload.device_sno,
             c.name AS CompanyName,
             CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')) AS OwnerName, up.org_name AS OwnerOrg,
             CONCAT(ab.first_name, ' ', ISNULL(ab.last_name, '')) AS AssignedByName,
             dsc.device_subcategory_name, mk.device_make_name, md.device_model_name, b.BackendName,
             CONCAT(FORMAT(ISNULL(d.created_date, GETDATE()), 'yyMMdd'), '-', d.device_id) AS ARCode
      FROM portal_device_master d
-     INNER JOIN sim_master s ON d.device_id = s.fk_product_id
+     LEFT JOIN sim_master s ON d.device_id = s.fk_product_id
      LEFT JOIN company_master c ON d.company_id = c.id
      LEFT JOIN user_master u ON d.user_id = u.id
      LEFT JOIN user_profile up ON u.id = up.user_id
@@ -388,9 +422,15 @@ export const getDeviceList = async (dto = {}, actor) => {
      LEFT JOIN master_device_make mk ON d.fk_device_make_id = mk.pk_device_make_id
      LEFT JOIN master_device_make_model md ON d.fk_device_model_id = md.pk_device_model_id
      LEFT JOIN Backend_Master b ON d.fk_backend_id = b.BackendId
+     OUTER APPLY (
+       SELECT TOP (1) du.device_sno
+       FROM device_upload_master du
+       WHERE du.fk_device_id = d.device_id
+       ORDER BY du.pk_upload_id DESC
+     ) upload
      WHERE ${whereSql}
      ORDER BY d.device_id DESC
-     OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
+     ${exportAll ? "" : "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"}`,
     { replacements, type: QueryTypes.SELECT }
   );
 

@@ -192,7 +192,18 @@ export const getUserWalletLedger = async (actor) => {
   };
 };
 
-export const getCustomerTransactions = async (reqBody, actor) => {
+export const getAccountCustomers = async (actor) => sequelize.query(
+  `SELECT DISTINCT u.id, COALESCE(NULLIF(up.org_name,''), NULLIF(TRIM(CONCAT(u.first_name,' ',u.last_name)),''),u.user_name) AS label
+   FROM user_wallet_transactions t
+   JOIN user_master u ON u.id=t.posted_by
+   LEFT JOIN user_profile up ON up.user_id=u.id
+   WHERE t.transaction_type='CREDIT' AND t.receiver_user_id = :userId
+     AND (:isSuperAdmin = 1 OR t.company_id = :companyId)
+   ORDER BY label`,
+  { replacements: { userId: actor.userId, isSuperAdmin: Number(actor.isSuperAdmin), companyId: actor.companyId }, type: QueryTypes.SELECT },
+);
+
+export const getCustomerTransactions = async (reqBody, actor, { exportAll = false } = {}) => {
   const page = Math.max(1, Number(reqBody.PageNumber) || 1);
   const pageSize = Math.max(1, Math.min(200, Number(reqBody.PageSize) || 20));
   const offset = (page - 1) * pageSize;
@@ -203,6 +214,10 @@ export const getCustomerTransactions = async (reqBody, actor) => {
   if (!actor.isSuperAdmin) {
     filters.push("t.company_id = :companyId");
     replacements.companyId = actor.companyId;
+  }
+  if (reqBody.CustomerId) {
+    filters.push("t.posted_by = :customerId");
+    replacements.customerId = reqBody.CustomerId;
   }
   if (reqBody.filter_key) {
     filters.push("t.entry_status = :entryStatus");
@@ -234,8 +249,8 @@ export const getCustomerTransactions = async (reqBody, actor) => {
      LEFT JOIN user_master u ON t.posted_by = u.id
      LEFT JOIN user_profile up ON u.id = up.user_id
      WHERE ${whereSql}
-     ORDER BY t.transaction_time DESC
-     OFFSET :offset ROWS FETCH NEXT :pageSize ROWS ONLY`,
+     ORDER BY t.transaction_time DESC, t.transaction_id DESC
+     ${exportAll ? "" : "OFFSET :offset ROWS FETCH NEXT :pageSize ROWS ONLY"}`,
     { replacements, type: QueryTypes.SELECT }
   );
 

@@ -1,17 +1,19 @@
 import { Op, QueryTypes } from "sequelize";
+import { isUuid } from "../../utils/validate.js";
 import { sequelize } from "../../config/db.config.js";
 import { portal_device_master, master_sim_profile, userModel } from "../../models/index.js";
 import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { linkDeviceWithCustomer, parseExcelRows } from "../../utils/portalHelpers.js";
+import { INVENTORY_REPORT } from "../../models/device/inventoryDashboardDto.js";
 import { getPlanActionForSim } from "./deviceMasterService.js";
 
-export const getInventoryDashboard = async (dto = {}, actor) => {
+export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false } = {}) => {
   const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
   if (!allowedIds) {
     return { Summary: { total: 0, assigned: 0, unassigned: 0, expired_device: 0 }, Data: [], TotalCount: 0, PageNumber: 1, PageSize: 25 };
   }
 
-  const filters = ["d.is_deleted = 0"];
+  const filters = ["d.is_deleted = 0", "d.is_active = 1"];
   const replacements = {};
   if (!actor.isSuperAdmin) {
     filters.push("d.company_id = :companyId");
@@ -39,8 +41,8 @@ export const getInventoryDashboard = async (dto = {}, actor) => {
   );
 
   const rowFilters = [...filters];
-  if (Number(dto.ReportTypeId) === 2) rowFilters.push("d.assigned_by_user_id IS NOT NULL");
-  if (Number(dto.ReportTypeId) === 3) rowFilters.push("d.assigned_by_user_id IS NULL");
+  if (dto.ReportTypeId === INVENTORY_REPORT.ALLOCATED) rowFilters.push("d.assigned_by_user_id IS NOT NULL");
+  if (dto.ReportTypeId === INVENTORY_REPORT.UNALLOCATED) rowFilters.push("d.assigned_by_user_id IS NULL");
 
   const search = String(dto.SearchTerm || "").trim();
   if (search) {
@@ -59,16 +61,35 @@ export const getInventoryDashboard = async (dto = {}, actor) => {
   );
 
   const rows = await sequelize.query(
-    `SELECT d.*, u.device_sno, u.activation_string,
+    `SELECT d.*, CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
+            u.device_sno, u.activation_string, assignment.assigned_datetime AS assigned_at,
             s.first_sim, s.first_tsp, s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code,
             si.integrator_name, c.name AS CompanyName,
             CONCAT(um.first_name, ' ', ISNULL(um.last_name, '')) AS OwnerName, up.org_name AS OwnerOrg,
             CONCAT(ab.first_name, ' ', ISNULL(ab.last_name, '')) AS AssignedByName,
             mk.device_make_name, md.device_model_name, b.BackendName
      FROM portal_device_master d
-     INNER JOIN device_upload_master u ON d.device_id = u.fk_device_id
-     INNER JOIN sim_master s ON d.device_id = s.fk_product_id
-     INNER JOIN sim_integrator_master si ON s.fk_integrator_code = si.integrator_code
+     OUTER APPLY (
+       SELECT TOP (1) upload.device_sno, upload.activation_string
+       FROM device_upload_master upload
+       WHERE upload.fk_device_id = d.device_id
+       ORDER BY upload.pk_upload_id DESC
+     ) u
+     OUTER APPLY (
+       SELECT TOP (1) sim.first_sim, sim.first_tsp, sim.card_state, sim.card_status,
+              sim.activated_date, sim.valid_till_date, sim.fk_integrator_code
+       FROM sim_master sim
+       WHERE sim.fk_product_id = d.device_id
+       ORDER BY CASE WHEN sim.iccid = d.iccid THEN 0 ELSE 1 END, sim.sim_id DESC
+     ) s
+     LEFT JOIN sim_integrator_master si ON s.fk_integrator_code = si.integrator_code
+     OUTER APPLY (
+       SELECT TOP (1) link.assigned_datetime
+       FROM cust_device_master link
+       WHERE link.fk_device_id = d.device_id AND link.is_active = 1
+         AND link.fk_assigned_to_user_id = d.user_id AND d.assigned_by_user_id IS NOT NULL
+       ORDER BY link.pk_assigned_id DESC
+     ) assignment
      LEFT JOIN company_master c ON d.company_id = c.id
      LEFT JOIN user_master um ON d.user_id = um.id
      LEFT JOIN user_profile up ON um.id = up.user_id
@@ -78,7 +99,7 @@ export const getInventoryDashboard = async (dto = {}, actor) => {
      LEFT JOIN Backend_Master b ON d.fk_backend_id = b.BackendId
      WHERE ${whereSql}
      ORDER BY d.device_id DESC
-     OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
+     ${exportAll ? "" : "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"}`,
     { replacements: { ...replacements, offset, limit }, type: QueryTypes.SELECT }
   );
 
@@ -199,7 +220,8 @@ export const simInventoryDashboard = async (dto = {}, actor) => {
   );
 
   const rows = await sequelize.query(
-    `SELECT d.*, u.device_sno, u.activation_string,
+    `SELECT d.*, CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
+            u.device_sno, u.activation_string,
             s.first_sim, s.first_tsp, s.first_status, s.second_sim, s.second_tsp, s.second_status,
             s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code, s.filter_key,
             si.integrator_name, c.name AS CompanyName,
@@ -273,6 +295,59 @@ export const transferInventory = async (items, actor) => {
   return { status: 200, message: "Inventory transferred successfully" };
 };
 
+const transferChildScope = (actor) => ({
+  id: { [Op.ne]: actor.userId },
+  parentId: actor.userId,
+  company_id: actor.user?.company_id ?? actor.companyId,
+  status: true,
+  is_deleted: false,
+});
+
+export function getInventoryTransferChildren(actor) {
+  return userModel.findAll({
+    where: transferChildScope(actor),
+    attributes: ["id", "user_name", "first_name", "last_name"],
+    order: [["first_name", "ASC"], ["user_name", "ASC"]],
+    raw: true,
+  });
+}
+export async function transferAvailableInventory({ deviceIds, toUserId } = {}, actor) {
+  if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 100 ||
+      !deviceIds.every((id) => Number.isSafeInteger(id) && id > 0) || !isUuid(toUserId)) {
+    return { status: 400, message: "Select up to 100 devices and a destination user" };
+  }
+  const ids = [...new Set(deviceIds)];
+  const allowed = await resolveAccessibleUserIds(actor);
+  if (!actor.isAdmin && !allowed?.length) return { status: 403, message: "Inventory access denied" };
+
+  return sequelize.transaction(async (transaction) => {
+    const target = await userModel.findOne({ where: { [Op.and]: [transferChildScope(actor), { id: toUserId }] }, transaction });
+    if (!target) return { status: 404, message: "Select an active direct child user" };
+
+    const devices = await portal_device_master.findAll({
+      where: {
+        device_id: { [Op.in]: ids }, company_id: target.company_id, is_deleted: false, is_active: true,
+        assigned_by_user_id: null, ...(actor.isAdmin ? {} : { user_id: { [Op.in]: allowed } }),
+      },
+      transaction,
+    });
+    if (devices.length !== ids.length || devices.some((device) => String(device.user_id).toLowerCase() === toUserId.toLowerCase())) {
+      return { status: 409, message: "Select available devices and a different destination user" };
+    }
+    for (const device of devices) {
+      const [updated] = await portal_device_master.update({
+        assigned_by_user_id: device.user_id, user_id: toUserId, updated_by: actor.userId, updated_date: new Date(),
+      }, { where: { device_id: device.device_id, user_id: device.user_id, assigned_by_user_id: null, is_active: true, is_deleted: false }, transaction });
+      if (updated !== 1) {
+        const error = new Error("A selected device changed. Refresh the list and try again");
+        error.status = 409;
+        throw error;
+      }
+      await linkDeviceWithCustomer(device.device_id, device.user_id, toUserId, device.company_id, actor.userId, transaction);
+    }
+    return { status: 200, message: "Inventory transferred successfully" };
+  });
+}
 export const transferByList = async ({ numbers, fromUserId, toUserId }, actor) => {
   if (!Array.isArray(numbers) || numbers.length === 0) return { status: 400, message: "List is empty" };
   if (numbers.length > 5000) return { status: 400, message: "Maximum 5000 devices per transfer" };

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { portalAuth } from "../../middleware/portalAuth.js";
+import { checkMenuAccess, portalAuth } from "../../middleware/portalAuth.js";
 import { excelUpload } from "../../utils/portalHelpers.js";
 import * as ctrl from "../../controller/deviceController/deviceMasterController.js";
 
@@ -7,8 +7,10 @@ const router = Router();
 router.use(...portalAuth);
 
 router.post("/GetDeviceList", ctrl.GetDeviceList);
-router.post("/VerifyUploadDeviceData", excelUpload.single("file"), ctrl.VerifyUploadDeviceData);
-router.post("/UploadDeviceData", excelUpload.single("file"), ctrl.UploadDeviceData);
+router.post("/ExportDeviceList", checkMenuAccess(["Upload Device", "Devices"]), ctrl.ExportDeviceList);
+router.post("/VerifyUploadDeviceData", checkMenuAccess("Upload Device"), excelUpload.single("file"), ctrl.VerifyUploadDeviceData);
+router.post("/UploadDeviceData", checkMenuAccess("Upload Device", "can_add"), excelUpload.single("file"), ctrl.UploadDeviceData);
+router.post("/AddStockDevice", checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
 router.post("/AddDevice", ctrl.AddDevice);
 router.post("/UpdateDevice", ctrl.UpdateDevice);
 router.post("/GetDeviceSimStatusList", ctrl.GetDeviceSimStatusList);
