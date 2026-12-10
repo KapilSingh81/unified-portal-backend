@@ -14,6 +14,8 @@ export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pa
   const limit = Math.max(1, Math.min(200, Number(pageSize) || 25));
   const { count, rows } = await master_device_make_model.findAndCountAll({
     where,
+    include: [{ association: "make", attributes: [], required: false }],
+    attributes: { include: [[sequelize.col("make.device_make_name"), "device_make_name"]] },
     order: [["CreatedDate", "DESC"]],
     offset: (page - 1) * limit,
     limit,

@@ -29,3 +29,9 @@ export const master_device_make_model = sequelize.define(
   },
   { tableName: "master_device_make_model", freezeTableName: true, timestamps: false }
 );
+
+master_device_make_model.belongsTo(master_device_make, {
+  as: "make",
+  foreignKey: "fk_device_make_id",
+  constraints: false,
+});
