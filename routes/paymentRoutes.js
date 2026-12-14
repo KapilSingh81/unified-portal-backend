@@ -1,6 +1,6 @@
 import express from 'express';
 import Auth from '../middleware/auth.js';
-import { Dashboard } from '../controller/paymentController.js';
+import { Dashboard, DashboardOverview } from '../controller/paymentController.js';
 
 const dashboardRouter = express.Router();
 
@@ -82,5 +82,6 @@ const dashboardRouter = express.Router();
  *         description: Server error
  */
 dashboardRouter.get('/', Auth, Dashboard);
+dashboardRouter.get('/overview', Auth, DashboardOverview);
 
 export default dashboardRouter;

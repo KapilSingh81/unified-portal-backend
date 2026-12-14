@@ -14,10 +14,22 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     if (!moduleId) {
         const defaultMenus = [
             {
-                id: 'applications',
-                label: 'Applications',
-                route: '/portal',
-                iconPath: 'fa-solid fa-table-cells-large',
+                id: 'dashboard',
+                label: 'Dashboard',
+                route: '/portal/dashboard',
+                iconPath: 'fa-solid fa-chart-line',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: false,
+                can_edit: false,
+                can_delete: false,
+            },
+            {
+                id: 'subscriptions',
+                label: 'Subscriptions',
+                route: '/portal/subscriptions',
+                iconPath: 'fa-solid fa-layer-group',
                 section: 'Overview',
                 exact: true,
                 can_view: true,
@@ -72,15 +84,18 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     }
 
     const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
+    const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
+    const grantFullAccess = isAdmin || !hasExplicitModulePerms;
+
     const flagsOf = (menuId) =>
-        Object.fromEntries(FLAGS.map((f) => [f, isAdmin ? true : (effective.get(menuId)?.[f] ?? false)]));
+        Object.fromEntries(FLAGS.map((f) => [f, grantFullAccess ? true : (effective.get(menuId)?.[f] ?? false)]));
 
     // visible menus + their parents
     const menuById = new Map(menus.map((m) => [m.id, m]));
     const visible = new Set();
     for (const m of menus) {
         const p = effective.get(m.id);
-        const hasAny = isAdmin || (p && FLAGS.some((f) => p[f]));
+        const hasAny = grantFullAccess || (p && FLAGS.some((f) => p[f]));
         if (!hasAny) continue;
         visible.add(m.id);
         let parentId = m.parent_menu_id;

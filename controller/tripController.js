@@ -6,11 +6,22 @@ import { formatDuration, getDistance, toMs } from "../utils/helper.js";
 import { buildPaginationMeta, getPagination } from "../utils/paginationService.js";
 import { fetchPointsByDevice, parseCommon, parseDeviceIds } from "./commonController.js";
 
+const INACTIVE_GAP_SECONDS = 60 * 60;
+
 const km2 = (n) => (Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2);
 
-const isMoving = (p) => Number(p.di1) === 1 && Number(p.speed) > 0;
+const isMoving = (p) => Number(p.di1) === 1;
 
-const computeTrips = (points, minSeconds, window = null) => {
+const isValidCoord = (p) => {
+    if (!p || p.latitude === null || p.latitude === undefined || p.longitude === null || p.longitude === undefined) {
+        return false;
+    }
+    const lat = Number(p.latitude);
+    const lon = Number(p.longitude);
+    return Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+};
+
+export const computeTrips = (points, minSeconds, window = null) => {
     const events = [];
     let count = 0;
     let totalSeconds = 0;
@@ -43,29 +54,68 @@ const computeTrips = (points, minSeconds, window = null) => {
     };
 
     let seg = null;
-    for (const p of points) {
+    let prevValidPoint = null;
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const prev = i > 0 ? points[i - 1] : null;
+        const gap = prev ? (toMs(p.time) - toMs(prev.time)) / 1000 : 0;
+
+        if (gap > INACTIVE_GAP_SECONDS) {
+            if (seg) {
+                closeSegment(seg);
+                seg = null;
+            }
+            prevValidPoint = null;
+        }
+
         if (isMoving(p)) {
             const speed = Number(p.speed) || 0;
 
             if (!seg) {
-                // trip starts at the first moving point
-                seg = { start: p, last: p, distance: 0, maxSpeed: speed };
+                // trip starts at the first moving point; include distance from previous valid coordinate if contiguous
+                let initialDist = 0;
+                if (prevValidPoint && isValidCoord(p)) {
+                    initialDist = getDistance(
+                        Number(prevValidPoint.latitude),
+                        Number(prevValidPoint.longitude),
+                        Number(p.latitude),
+                        Number(p.longitude)
+                    );
+                }
+                seg = {
+                    start: p,
+                    last: p,
+                    lastValid: isValidCoord(p) ? p : null,
+                    distance: initialDist,
+                    maxSpeed: speed,
+                };
+                if (isValidCoord(p)) prevValidPoint = p;
                 continue;
             }
 
-            const lat1 = Number(seg.last.latitude);
-            const lon1 = Number(seg.last.longitude);
-            const lat2 = Number(p.latitude);
-            const lon2 = Number(p.longitude);
-            if ([lat1, lon1, lat2, lon2].every(Number.isFinite)) {
-                seg.distance += getDistance(lat1, lon1, lat2, lon2);
+            if (seg.lastValid && isValidCoord(p)) {
+                seg.distance += getDistance(
+                    Number(seg.lastValid.latitude),
+                    Number(seg.lastValid.longitude),
+                    Number(p.latitude),
+                    Number(p.longitude)
+                );
             }
 
+            if (isValidCoord(p)) {
+                seg.lastValid = p;
+                prevValidPoint = p;
+            }
             seg.last = p; // trip ends at the last moving point
             if (speed > seg.maxSpeed) seg.maxSpeed = speed;
-        } else if (seg) {
-            closeSegment(seg);
-            seg = null;
+        } else {
+            if (seg) {
+                closeSegment(seg);
+                seg = null;
+            }
+            if (isValidCoord(p)) {
+                prevValidPoint = p;
+            }
         }
     }
     if (seg) closeSegment(seg); 

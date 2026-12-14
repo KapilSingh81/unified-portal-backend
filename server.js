@@ -22,6 +22,7 @@ import modulePlanRouter from "./routes/modulePlanRouter.js";
 import paymentRouter from "./routes/paymentOrderRouter.js";
 import reportsRoutes from "./routes/reportsRoutes.js";
 import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
+import trackingRoutes from "./routes/trackingRoutes.js";
 import portalRouter from "./routes/portalRoutes.js";
 import { MyMenus } from "./controller/portelMenuContoller.js";
 import Auth from "./middleware/auth.js";
@@ -50,6 +51,7 @@ app.use('/api/module-plan', modulePlanRouter);
 app.use('/api/payment', paymentRouter);
 app.use('/api/report', reportsRoutes);
 app.use('/api/reportMaster',reportMasterRoutes )
+app.use('/api/tracking', trackingRoutes);
 app.get('/api/my-menus', Auth, MyMenus);
 app.use('/api', portalRouter);
 app.use('/Uploads', express.static('uploads'));

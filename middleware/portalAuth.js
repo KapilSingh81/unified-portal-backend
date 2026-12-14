@@ -1,4 +1,5 @@
 import { menuModel, userModel } from "../models/index.js";
+import { userModulePaymentModel } from "../models/paymentModel.js";
 import { getActor, getSubtreeIds } from "../utils/helper.js";
 import { getEffectivePermissions, ADMIN_ROLES } from "../utils/permission.js";
 import ResponseService from "../utils/httpService.js";
@@ -82,7 +83,7 @@ export const checkMenuAccess = (menuNamesOrUrls = [], flag = "can_view") => {
 
       const menus = await menuModel.findAll({
         where: { is_deleted: false, status: true },
-        attributes: ["id", "name", "url"],
+        attributes: ["id", "module_id", "name", "url"],
         raw: true,
       });
 
@@ -95,7 +96,24 @@ export const checkMenuAccess = (menuNamesOrUrls = [], flag = "can_view") => {
       if (!matched.length) return next();
 
       const perms = await getEffectivePermissions(req.userId, req.roleId);
-      const allowed = matched.some((m) => perms.get(m.id)?.[flag] === true);
+      let allowed = matched.some((m) => perms.get(m.id)?.[flag] === true);
+      if (!allowed) {
+        const now = new Date();
+        const moduleIds = [...new Set(matched.map((m) => m.module_id).filter(Boolean))];
+        if (moduleIds.length) {
+          const paidRows = await userModulePaymentModel.findAll({
+            where: { user_id: req.userId, module_id: moduleIds, is_paid: true },
+            attributes: ["module_id", "expires_at"],
+            raw: true,
+          });
+          const paidModuleIds = new Set(
+            paidRows
+              .filter((p) => !p.expires_at || new Date(p.expires_at) > now)
+              .map((p) => p.module_id)
+          );
+          allowed = matched.some((m) => paidModuleIds.has(m.module_id) && !perms.has(m.id));
+        }
+      }
       if (!allowed) {
         return ResponseService.forbidden(res, "You do not have permission to perform this action");
       }
