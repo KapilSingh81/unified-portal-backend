@@ -36,6 +36,7 @@ import deviceMasterRoutes from "./deviceRoutes/deviceMasterRoutes.js";
 import deviceActivationRoutes from "./deviceRoutes/deviceActivationRoutes.js";
 import deviceDataRoutes from "./deviceRoutes/deviceDataRoutes.js";
 import customerDeviceRoutes from "./deviceRoutes/customerDeviceRoutes.js";
+import fitmentRoutes from "./fitmentRoutes/fitmentRoutes.js";
 import inventoryRoutes from "./deviceRoutes/inventoryRoutes.js";
 
 /* SIM Routes */
@@ -98,6 +99,7 @@ portalRouter.use("/Device", deviceActivationRoutes);
 portalRouter.use("/DeviceData", deviceDataRoutes);
 portalRouter.use("/Customer", customerDeviceRoutes);
 portalRouter.use("/Inventory", inventoryRoutes);
+portalRouter.use("/Fitment", fitmentRoutes);
 
 /* SIM Management */
 portalRouter.use("/SRequest", simRequestRoutes);
