@@ -56,17 +56,13 @@ export const logout = async (req, res) => {
     try {
         const token = req.headers.authorization?.split(' ')[1];
         if (!token) return ResponseService.badRequest(res, 'Token is required');
-
         const decoded = jwt.decode(token);
         const expiresAt = decoded?.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-        // revoke this token (ignore if already revoked)
         await revokedTokenModel.findOrCreate({
             where: { token_hash: hashToken(token) },
             defaults: { user_id: req.userId, expires_at: expiresAt },
         });
 
-        // clean up tokens that expired anyway
         await revokedTokenModel.destroy({ where: { expires_at: { [Op.lt]: new Date() } } });
 
         return ResponseService.success(res, 'Logout successfully');
