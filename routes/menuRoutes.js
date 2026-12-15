@@ -25,6 +25,32 @@ const menuRouter = express.Router();
  *         description: Permitted menu tree
  */
 menuRouter.get('/my-menus', Auth, MyMenus);
+
+/**
+ * @swagger
+ * /api/menu/my-menus/{module_id}:
+ *   get:
+ *     summary: Get permitted menus for a specific module for the logged-in user
+ *     tags: [Menu]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: module_id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Permitted menu tree for the module
+ *       400:
+ *         description: Valid module id is required
+ *       403:
+ *         description: Payment required to use this module
+ *       404:
+ *         description: Role or module not found
+ */
 menuRouter.get('/my-menus/:module_id', Auth, MyMenus);
 
 /**
