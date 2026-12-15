@@ -175,7 +175,7 @@ export const addActivationInfo = async (dto, actor) => {
   return { status: 200, message: "Data Updated" };
 };
 
-export const activationRequestList = async (dto = {}, actor) => {
+export const activationRequestList = async (dto = {}, actor, { exportAll = false } = {}) => {
   const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
   if (!allowedIds) return { TotalRecords: 0, PageNumber: 1, PageSize: 25, Records: [] };
 
@@ -238,7 +238,7 @@ export const activationRequestList = async (dto = {}, actor) => {
      LEFT JOIN Backend_Master b ON d.fk_backend_id = b.BackendId
      WHERE ${whereSql}
      ORDER BY ar.id DESC
-     OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY`,
+     ${exportAll ? "" : "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"}`,
     { replacements, type: QueryTypes.SELECT }
   );
 

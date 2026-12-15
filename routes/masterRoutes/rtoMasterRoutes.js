@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/rtoMasterController.js";
 
@@ -37,7 +38,6 @@ router.use(...portalAuth);
  *         description: Unauthorized
  */
 router.post("/RTOList", ctrl.RTOList);
-
 /**
  * @swagger
  * /api/RTO/AddRTO:
@@ -73,7 +73,7 @@ router.post("/RTOList", ctrl.RTOList);
  *       409:
  *         description: RTO already exists
  */
-router.post("/AddRTO", ctrl.AddRTO);
+router.post("/AddRTO", requireMenuPermission(["/portal/fitment/rtos", "/portal/master/location-master"], "can_add"), ctrl.AddRTO);
 
 /**
  * @swagger
@@ -115,6 +115,6 @@ router.post("/AddRTO", ctrl.AddRTO);
  *       409:
  *         description: RTO already exists
  */
-router.post("/UpdateRTO", ctrl.UpdateRTO);
+router.post("/UpdateRTO", requireMenuPermission(["/portal/fitment/rtos", "/portal/master/location-master"], "can_edit"), ctrl.UpdateRTO);
 
 export default router;

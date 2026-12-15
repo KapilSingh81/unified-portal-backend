@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/cityMasterController.js";
 
@@ -42,7 +43,7 @@ router.use(...portalAuth);
  *       409:
  *         description: City already exists
  */
-router.post("/AddCityData", ctrl.AddCityData);
+router.post("/AddCityData", requireMenuPermission(["/portal/fitment/cities", "/portal/master/location-master"], "can_add"), ctrl.AddCityData);
 
 /**
  * @swagger
@@ -79,6 +80,6 @@ router.post("/AddCityData", ctrl.AddCityData);
  *       409:
  *         description: City already exists
  */
-router.post("/UpdateCityData", ctrl.UpdateCityData);
+router.post("/UpdateCityData", requireMenuPermission(["/portal/fitment/cities", "/portal/master/location-master"], "can_edit"), ctrl.UpdateCityData);
 
 export default router;

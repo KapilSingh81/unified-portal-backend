@@ -1,3 +1,5 @@
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
@@ -83,6 +85,20 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         menus.sort((a, b) => (order.get(a.name) ?? order.size) - (order.get(b.name) ?? order.size));
     }
 
+    if (modules[0].name === 'Fitment Section') {
+        const [schema] = await sequelize.query(
+            "SELECT COL_LENGTH('dbo.menu_master', 'display_order') AS column_length",
+            { type: QueryTypes.SELECT }
+        );
+        if (schema.column_length) {
+            const positions = await sequelize.query(
+                "SELECT id, display_order FROM dbo.menu_master WHERE module_id = :moduleId AND display_order IS NOT NULL",
+                { replacements: { moduleId }, type: QueryTypes.SELECT }
+            );
+            const order = new Map(positions.map(({ id, display_order }) => [id, display_order]));
+            menus.sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+        }
+    }
     const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
     const grantFullAccess = isAdmin || !hasExplicitModulePerms;

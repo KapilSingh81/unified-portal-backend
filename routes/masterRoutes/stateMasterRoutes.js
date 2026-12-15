@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/stateMasterController.js";
 import { CityList } from "../../controller/masterController/cityMasterController.js";
@@ -28,7 +29,6 @@ router.use(...portalAuth);
  *         description: Unauthorized
  */
 router.get("/StateList", ctrl.StateList);
-
 /**
  * @swagger
  * /api/State/AddState:
@@ -58,7 +58,7 @@ router.get("/StateList", ctrl.StateList);
  *       409:
  *         description: State already exists
  */
-router.post("/AddState", ctrl.AddState);
+router.post("/AddState", requireMenuPermission(["/portal/fitment/states", "/portal/master/location-master"], "can_add"), ctrl.AddState);
 
 /**
  * @swagger
@@ -94,7 +94,7 @@ router.post("/AddState", ctrl.AddState);
  *       409:
  *         description: State already exists
  */
-router.post("/UpdateState", ctrl.UpdateState);
+router.post("/UpdateState", requireMenuPermission(["/portal/fitment/states", "/portal/master/location-master"], "can_edit"), ctrl.UpdateState);
 
 /**
  * @swagger
