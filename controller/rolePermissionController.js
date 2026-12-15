@@ -6,7 +6,6 @@ import { roleModel, menuModel, moduleModel, rolePermissionMappingModel } from ".
 
 const FLAGS = ['can_view', 'can_add', 'can_edit', 'can_delete'];
 
-// Replaces the full set of menus + permissions of a role. permissions: [] removes everything.
 const Save = async (req, res) => {
     try {
         const { role_id, permissions } = req.body;
@@ -61,7 +60,6 @@ const Save = async (req, res) => {
     }
 };
 
-// All menus with module name. checked = menu mapped to the role.
 const List = async (req, res) => {
     try {
         const { role_id } = req.query;
