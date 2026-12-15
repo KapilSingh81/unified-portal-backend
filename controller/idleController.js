@@ -7,19 +7,20 @@ import { buildPaginationMeta, getPagination } from "../utils/paginationService.j
 import { fetchPointsByDevice, parseCommon, parseDeviceIds } from "./commonController.js";
 
 
+const INACTIVE_GAP_SECONDS = 60 * 60;
+
 const isIdle = (p) => Number(p.di1) === 1 && !(Number(p.speed) > 0);
 
 // ---- Idle segments for one device ----
-// End time = last point where di1 = 1 and speed = 0
-const computeIdle = (points, minSeconds, window = null) => {
+// Matches durationController IDLE segments: breaks on >1h inactive gaps and ends at next status change (or prev point before gap)
+export const computeIdle = (points, minSeconds, window = null) => {
     const events = [];
     let count = 0;
     let totalSeconds = 0;
 
-    const closeSegment = (seg) => {
-        const endTime = seg.last.time;
+    const closeSegment = (seg, endTime = seg.last.time) => {
         const seconds = (toMs(endTime) - toMs(seg.start.time)) / 1000;
-        if (seconds < minSeconds) return;
+        if (seconds <= 0 || seconds < minSeconds) return;
 
         const index = count;
         count++;
@@ -38,16 +39,25 @@ const computeIdle = (points, minSeconds, window = null) => {
     };
 
     let seg = null;
-    for (const p of points) {
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const prev = i > 0 ? points[i - 1] : null;
+        const gap = prev ? (toMs(p.time) - toMs(prev.time)) / 1000 : 0;
+
+        if (gap > INACTIVE_GAP_SECONDS && seg) {
+            closeSegment(seg, prev.time);
+            seg = null;
+        }
+
         if (isIdle(p)) {
             if (!seg) seg = { start: p, last: p };
             else seg.last = p;
         } else if (seg) {
-            closeSegment(seg);
+            closeSegment(seg, p.time);
             seg = null;
         }
     }
-    if (seg) closeSegment(seg);
+    if (seg) closeSegment(seg, seg.last.time);
 
     return { count, totalSeconds, events };
 };

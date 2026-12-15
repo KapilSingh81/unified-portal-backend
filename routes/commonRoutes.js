@@ -1,6 +1,6 @@
 import express from "express";
 import Auth from "../middleware/auth.js";
-import { companyDDList, roleDDList, domainDDList, moduleDDList, userDDList, customerDeviceDDLList, parentDDLList } from "../controller/commonController.js";
+import { companyDDList, roleDDList, moduleDDList, userDDList, customerDeviceDDLList, parentDDLList } from "../controller/commonController.js";
 
 const commonRouter = express.Router();
 
@@ -51,41 +51,17 @@ commonRouter.get("/roleDDList/:company_id", Auth, roleDDList);
 
 /**
  * @swagger
- * /api/common/domainDDList:
+ * /api/common/moduleDDList:
  *   get:
- *     summary: Domain dropdown list (id and name only)
+ *     summary: Module dropdown list (id and name only)
  *     tags: [Common]
  *     security:
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: List of active domains
+ *         description: List of active modules
  */
-commonRouter.get("/domainDDList", Auth, domainDDList);
-
-/**
- * @swagger
- * /api/common/moduleDDList/{domain_id}:
- *   get:
- *     summary: Module dropdown list for a domain (id and name only)
- *     tags: [Common]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: domain_id
- *         required: true
- *         schema:
- *           type: string
- *           format: uuid
- *         description: Domain id
- *     responses:
- *       200:
- *         description: List of active modules of the domain
- *       400:
- *         description: Invalid domain id
- */
-commonRouter.get("/moduleDDList/:domain_id", Auth, moduleDDList);
+commonRouter.get("/moduleDDList", Auth, moduleDDList);
 
 /**
  * @swagger

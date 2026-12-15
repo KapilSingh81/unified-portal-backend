@@ -7,7 +7,6 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import { revokedTokenModel } from "../models/revokedTokenModel.js";
 import ResponseService from "../utils/httpService.js";
-import { buildUserMenus } from "./portelMenuContoller.js";
 
 export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -30,8 +29,6 @@ export const login = async (req, res) => {
         const isMatch = await bcrypt.compare(password, isUser.password);
         if (!isMatch) return ResponseService.badRequest(res, 'Invalid username or password');
 
-        const access = await buildUserMenus(isUser.id, isUser.role_id);
-
         const token = jwt.sign(
             { id: isUser.id, company_id: isUser.company_id, role_id: isUser.role_id },
             process.env.JWT_SECRET,
@@ -48,7 +45,7 @@ export const login = async (req, res) => {
         delete user.password;
         delete user.role_id;
         delete user.company_id;
-        return ResponseService.success(res, 'Login successfully', { user, token, access , is_subchild_create: !!isUser.is_subchild_create });
+        return ResponseService.success(res, 'Login successfully', { user, token, is_subchild_create: !!isUser.is_subchild_create });
     } catch (err) {
         console.error(err.message);
         return ResponseService.error(res, err.message);
@@ -59,17 +56,13 @@ export const logout = async (req, res) => {
     try {
         const token = req.headers.authorization?.split(' ')[1];
         if (!token) return ResponseService.badRequest(res, 'Token is required');
-
         const decoded = jwt.decode(token);
         const expiresAt = decoded?.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-        // revoke this token (ignore if already revoked)
         await revokedTokenModel.findOrCreate({
             where: { token_hash: hashToken(token) },
             defaults: { user_id: req.userId, expires_at: expiresAt },
         });
 
-        // clean up tokens that expired anyway
         await revokedTokenModel.destroy({ where: { expires_at: { [Op.lt]: new Date() } } });
 
         return ResponseService.success(res, 'Logout successfully');

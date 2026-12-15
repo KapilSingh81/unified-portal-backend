@@ -1,6 +1,6 @@
 import express from 'express';
 import Auth from '../middleware/auth.js';
-import { Dashboard } from '../controller/paymentController.js';
+import { Dashboard, DashboardOverview } from '../controller/paymentController.js';
 
 const dashboardRouter = express.Router();
 
@@ -82,5 +82,25 @@ const dashboardRouter = express.Router();
  *         description: Server error
  */
 dashboardRouter.get('/', Auth, Dashboard);
+
+/**
+ * @swagger
+ * /api/dashboard/overview:
+ *   get:
+ *     summary: Comprehensive portal dashboard overview (modules, devices, SIM health, payments, wallet, admin insights)
+ *     tags: [Dashboard]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Dashboard overview payload retrieved successfully
+ *       401:
+ *         description: Unauthorized
+ *       404:
+ *         description: User or role not found
+ *       500:
+ *         description: Server error
+ */
+dashboardRouter.get('/overview', Auth, DashboardOverview);
 
 export default dashboardRouter;

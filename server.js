@@ -5,7 +5,6 @@ import { connectDB } from "./config/db.config.js";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./config/swagger.config.js";
 import companyRouter from "./routes/companyRoutes.js";
-import domainRouter from "./routes/domainRoutes.js";
 import moduleRouter from "./routes/moduleRoutes.js";
 import menuRouter from "./routes/menuRoutes.js";
 import roleRouter from "./routes/roleRoutes.js";
@@ -23,6 +22,10 @@ import modulePlanRouter from "./routes/modulePlanRouter.js";
 import paymentRouter from "./routes/paymentOrderRouter.js";
 import reportsRoutes from "./routes/reportsRoutes.js";
 import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
+import trackingRoutes from "./routes/trackingRoutes.js";
+import portalRouter from "./routes/portalRoutes.js";
+import { MyMenus } from "./controller/portelMenuContoller.js";
+import Auth from "./middleware/auth.js";
 
 const app = express();
 
@@ -32,7 +35,6 @@ app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 app.get("/", (req, res) => res.send("Api is working"));
 app.use('/api/company', companyRouter);
-app.use('/api/domain', domainRouter);
 app.use("/api/module", moduleRouter);
 app.use("/api/menu", menuRouter);
 app.use("/api/role", roleRouter);
@@ -49,6 +51,35 @@ app.use('/api/module-plan', modulePlanRouter);
 app.use('/api/payment', paymentRouter);
 app.use('/api/report', reportsRoutes);
 app.use('/api/reportMaster',reportMasterRoutes )
+app.use('/api/tracking', trackingRoutes);
+/**
+ * @swagger
+ * /api/my-menus:
+ *   get:
+ *     summary: Get permitted menus for the logged-in user (portal root alias)
+ *     tags: [Menu]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: module_id
+ *         required: false
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Permitted menu tree
+ *       400:
+ *         description: Valid module id is required
+ *       403:
+ *         description: Payment required to use this module
+ *       404:
+ *         description: Role or module not found
+ */
+app.get('/api/my-menus', Auth, MyMenus);
+app.use('/api', portalRouter);
+app.use('/Uploads', express.static('uploads'));
 
 
 const PORT = process.env.PORT || 4000;

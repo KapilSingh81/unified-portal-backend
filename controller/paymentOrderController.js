@@ -4,10 +4,12 @@ import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
 import { logAction } from "../utils/auditLog.js";
-import { moduleModel } from "../models/index.js";
+import { moduleModel, menuModel, userModel } from "../models/index.js";
 import { modulePlanModel } from "../models/modulePlanModel.js";
 import { paymentOrderModel } from "../models/paymentOrderModel.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
+import { userPermissionMappingModel } from "../models/userPermissionModel.js";
+import { syncUserPermissions } from "../utils/helper.js";
 
 const razorpay = new Razorpay({
     key_id: process.env.RAZORPAY_KEY_ID,
@@ -88,6 +90,8 @@ const Verify = async (req, res) => {
 
         const plan = await modulePlanModel.findByPk(order.plan_id);
         const now = new Date();
+        let grantedRoleId = null;
+        let grantedMenuRows = [];
 
         await sequelize.transaction(async (transaction) => {
             await order.update({ status: 'PAID', razorpay_payment_id, paid_at: now }, { transaction });
@@ -101,10 +105,65 @@ const Verify = async (req, res) => {
 
             if (existing) await existing.update(values, { transaction });
             else await userModulePaymentModel.create({ user_id: order.user_id, module_id: order.module_id, ...values }, { transaction });
+
+            // Automatically grant default access to all active menus of this module
+            const user = await userModel.findOne({
+                where: { id: order.user_id, is_deleted: false },
+                attributes: ['id', 'role_id'],
+                transaction,
+            });
+            if (user?.role_id) {
+                grantedRoleId = user.role_id;
+                const moduleMenus = await menuModel.findAll({
+                    where: { module_id: order.module_id, is_deleted: false, status: true },
+                    attributes: ['id'],
+                    transaction,
+                });
+
+                for (const m of moduleMenus) {
+                    const permPayload = {
+                        role_id: user.role_id,
+                        can_view: true,
+                        can_add: true,
+                        can_edit: true,
+                        can_delete: true,
+                    };
+                    const existingPerm = await userPermissionMappingModel.findOne({
+                        where: { user_id: order.user_id, menu_id: m.id },
+                        transaction,
+                    });
+                    if (existingPerm) {
+                        await existingPerm.update(permPayload, { transaction });
+                    } else {
+                        await userPermissionMappingModel.create(
+                            { user_id: order.user_id, menu_id: m.id, ...permPayload },
+                            { transaction }
+                        );
+                    }
+                    grantedMenuRows.push({ menu_id: m.id, ...permPayload });
+                }
+            }
         });
 
-        await logAction({ userId: req.userId, tableName: 'module_payment_order', actionType: 'UPDATE', recordId: order.id, newValues: { status: 'PAID', razorpay_payment_id } });
-        return ResponseService.success(res, 'Payment successful. Module activated');
+        await logAction({ userId: req.userId, tableName: 'module_payment_order', actionType: 'UPDATE', recordId: order.id, newValues: { status: 'PAID', razorpay_payment_id, granted_menus: grantedMenuRows.length } });
+
+        if (grantedRoleId && grantedMenuRows.length && process.env.VAHAN_AUTH_URL) {
+            const token = req.headers.authorization?.split(' ')[1];
+            const allUserPerms = await userPermissionMappingModel.findAll({
+                where: { user_id: order.user_id },
+                attributes: ['menu_id', 'can_view', 'can_add', 'can_edit', 'can_delete'],
+                raw: true,
+            });
+            syncUserPermissions({
+                token,
+                centralUserId: order.user_id,
+                centralRoleId: grantedRoleId,
+                permissionVersion: 1,
+                permissions: allUserPerms,
+            }).catch((err) => console.error('SyncUserPermissions after payment failed:', err?.message || err));
+        }
+
+        return ResponseService.success(res, 'Payment successful. Module and all menus activated');
     } catch (error) {
         console.error('Verify error:', error);
         return ResponseService.error(res, error.message);

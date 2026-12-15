@@ -5,7 +5,7 @@ import { formatDuration, fmt, getDistance, toMs } from "../utils/helper.js";
 import { paginateArray } from "../utils/paginationService.js";
 import { fetchPointsByDevice, parseCommon, parseDeviceIds } from "./commonController.js";
 
-const INACTIVE_GAP_SECONDS = 60 * 60;
+export const INACTIVE_GAP_SECONDS = 60 * 60;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 export const DURATION_STATUS = Object.freeze({
@@ -21,7 +21,7 @@ const getPointStatus = (p) => {
     return DURATION_STATUS.STOP;
 };
 
-const getNowIstStr = () =>
+export const getNowIstStr = () =>
     new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
 
 const nextDayStr = (day) => {
@@ -30,13 +30,18 @@ const nextDayStr = (day) => {
     return d.toISOString().slice(0, 10);
 };
 
+export const isValidCoord = (p) => {
+    if (!p || p.latitude === null || p.latitude === undefined || p.longitude === null || p.longitude === undefined) {
+        return false;
+    }
+    const lat = Number(p.latitude);
+    const lon = Number(p.longitude);
+    return Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+};
+
 const addSegmentDistance = (prev, curr) => {
-    const lat1 = Number(prev.latitude);
-    const lon1 = Number(prev.longitude);
-    const lat2 = Number(curr.latitude);
-    const lon2 = Number(curr.longitude);
-    if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return 0;
-    return getDistance(lat1, lon1, lat2, lon2);
+    if (!isValidCoord(prev) || !isValidCoord(curr)) return 0;
+    return getDistance(Number(prev.latitude), Number(prev.longitude), Number(curr.latitude), Number(curr.longitude));
 };
 
 // ---- Status duration summary & day-wise breakdown for one device ----
@@ -90,6 +95,7 @@ export const computeDurations = (
         let segStatus = getPointStatus(first);
         let segStart = first.time;
         let segLast = first;
+        let lastValidPoint = isValidCoord(first) ? first : null;
 
         for (let i = 1; i < points.length; i++) {
             const prev = points[i - 1];
@@ -103,16 +109,21 @@ export const computeDurations = (
                 segStatus = currStatus;
                 segStart = curr.time;
                 segLast = curr;
+                lastValidPoint = isValidCoord(curr) ? curr : null;
                 continue;
             }
 
-            if (segStatus === DURATION_STATUS.RUNNING) {
-                const dist = addSegmentDistance(prev, curr);
-                totalDistanceKm += dist;
-                if (includeDaily) {
-                    const day = curr.time.slice(0, 10);
-                    dailyDistance[day] = (dailyDistance[day] ?? 0) + dist;
+            if (isValidCoord(curr)) {
+                const moving = Number(curr.di1) === 1 || Number(curr.speed) > 0;
+                if (moving && lastValidPoint) {
+                    const dist = addSegmentDistance(lastValidPoint, curr);
+                    totalDistanceKm += dist;
+                    if (includeDaily) {
+                        const day = curr.time.slice(0, 10);
+                        dailyDistance[day] = (dailyDistance[day] ?? 0) + dist;
+                    }
                 }
+                lastValidPoint = curr;
             }
 
             if (currStatus === segStatus) {

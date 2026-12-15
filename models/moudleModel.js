@@ -8,11 +8,6 @@ export const moduleModel = sequelize.define("module_master", {
         primaryKey: true,
         allowNull: false,
     },
-    domain_id: {
-        type: DataTypes.UUID,
-        allowNull: true,
-        references: { model: 'domain_master', key: 'id' },
-    },
     name: {
         type: DataTypes.STRING(100),
         allowNull: false,
@@ -35,7 +30,6 @@ export const moduleModel = sequelize.define("module_master", {
         allowNull: false,
         defaultValue: false,
     },
-    is_portal: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 },
     {
         tableName: "module_master",
