@@ -3,9 +3,9 @@ import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/planService/planSubCategoryService.js";
 
 /** Lists plan subcategories. */
-export const GetPlanSubCategoryList = async (req, res) => {
+export const GetPlanSubCategoryList = async (_req, res) => {
   try {
-    const data = await svc.getPlanSubCategoryList(req.params.categoryId, req.params.subcategoryId);
+    const data = await svc.getPlanSubCategoryList();
     return ResponseService.success(res, "Plan subcategories fetched successfully", data);
   } catch (err) {
     return ResponseService.error(res, err.message);

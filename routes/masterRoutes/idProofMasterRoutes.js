@@ -30,29 +30,6 @@ router.get("/GetIDProofList", ctrl.GetIDProofList);
 
 /**
  * @swagger
- * /api/IDProof/GetIDProofById:
- *   get:
- *     summary: Get a single ID proof type by ID
- *     tags: [ID Proof Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: query
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: ID proof type fetched successfully
- *       404:
- *         description: ID proof type not found
- */
-router.get("/GetIDProofById", ctrl.GetIDProofById);
-
-/**
- * @swagger
  * /api/IDProof/AddIdProof:
  *   post:
  *     summary: Add a new ID proof type

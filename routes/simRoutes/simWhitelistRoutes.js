@@ -314,50 +314,6 @@ router.post("/GetSimWhiteRequestParent", ctrl.GetSimWhiteRequestParent);
 
 /**
  * @swagger
- * /api/Whitelist/GetSimWhiteRequestChild:
- *   post:
- *     summary: List SIM whitelist child records created by the current user (v1)
- *     tags: [SIM Whitelist]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: false
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               page:
- *                 type: integer
- *                 example: 1
- *               pageSize:
- *                 type: integer
- *                 example: 20
- *               fk_customer_id:
- *                 type: string
- *                 format: uuid
- *               request_status:
- *                 type: string
- *               from_date:
- *                 type: string
- *                 format: date
- *               to_date:
- *                 type: string
- *                 format: date
- *               search:
- *                 type: string
- *     responses:
- *       200:
- *         description: Whitelist children fetched
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Internal server error
- */
-router.post("/GetSimWhiteRequestChild", ctrl.GetSimWhiteRequestChild);
-
-/**
- * @swagger
  * /api/Whitelist/GetSimWhiteRequestChildV2:
  *   post:
  *     summary: List SIM whitelist child records with admin company-wide visibility (v2)

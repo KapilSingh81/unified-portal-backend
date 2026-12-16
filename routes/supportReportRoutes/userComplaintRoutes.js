@@ -55,38 +55,6 @@ router.post("/NewComplaintRequest", ctrl.NewComplaintRequest);
 
 /**
  * @swagger
- * /api/UserComplaint/ComplaintDashboard:
- *   post:
- *     summary: Get complaint dashboard counts and list (v1)
- *     tags: [User Complaints]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: false
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               request_by:
- *                 type: string
- *                 format: uuid
- *               status_id:
- *                 type: integer
- *                 default: 0
- *                 description: "0=Open, 1=Close"
- *     responses:
- *       200:
- *         description: Complaint dashboard fetched
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Internal server error
- */
-router.post("/ComplaintDashboard", ctrl.ComplaintDashboard);
-
-/**
- * @swagger
  * /api/UserComplaint/ComplaintDashboardV2:
  *   post:
  *     summary: Get complaint dashboard counts and list (v2)
@@ -116,37 +84,6 @@ router.post("/ComplaintDashboard", ctrl.ComplaintDashboard);
  *         description: Internal server error
  */
 router.post("/ComplaintDashboardV2", ctrl.ComplaintDashboardV2);
-
-/**
- * @swagger
- * /api/UserComplaint/ComplaintDashboardUser:
- *   post:
- *     summary: Get complaints assigned to a support user (v1)
- *     tags: [User Complaints]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: false
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               request_by:
- *                 type: string
- *                 format: uuid
- *               status_id:
- *                 type: integer
- *                 default: 0
- *     responses:
- *       200:
- *         description: User complaint dashboard fetched
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Internal server error
- */
-router.post("/ComplaintDashboardUser", ctrl.ComplaintDashboardUser);
 
 /**
  * @swagger
@@ -251,43 +188,6 @@ router.post("/AssignComplaint", ctrl.AssignComplaint);
  *         description: Internal server error
  */
 router.post("/ComplaintResponse", ctrl.ComplaintResponse);
-
-/**
- * @swagger
- * /api/UserComplaint/OldComplaintRequest:
- *   post:
- *     summary: Record a customer/old complaint follow-up response
- *     tags: [User Complaints]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [pk_complaint_id]
- *             properties:
- *               pk_complaint_id:
- *                 type: integer
- *               action_description:
- *                 type: string
- *               is_closed:
- *                 type: integer
- *                 default: 0
- *               fk_complaint_status_id:
- *                 type: integer
- *     responses:
- *       200:
- *         description: Complaint response recorded
- *       401:
- *         description: Unauthorized
- *       404:
- *         description: Complaint not found
- *       500:
- *         description: Internal server error
- */
-router.post("/OldComplaintRequest", ctrl.OldComplaintRequest);
 
 /**
  * @swagger

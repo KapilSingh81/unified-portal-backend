@@ -236,44 +236,6 @@ router.get("/ModifySimInformationBySkylabs/:sky_key", ctrl.ModifySimInformationB
 
 /**
  * @swagger
- * /api/Sensorise/GenerateCommercialActivation:
- *   post:
- *     summary: Trigger Sensorise commercial activation from raw createCCO payload
- *     tags: [Sensorise]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               action:
- *                 type: string
- *                 example: "Commercial Activation"
- *               ccoEntity:
- *                 type: array
- *                 items:
- *                   type: object
- *               mkycEntity:
- *                 type: array
- *                 items:
- *                   type: object
- *     responses:
- *       200:
- *         description: Commercial activation submitted
- *       400:
- *         description: Sensorise createCCO request error
- *       401:
- *         description: Unauthorized or today's Sensorise PRO token not found
- *       500:
- *         description: Internal server error
- */
-router.post("/GenerateCommercialActivation", ctrl.GenerateCommercialActivation);
-
-/**
- * @swagger
  * /api/Sensorise/GenerateCommercialActivationSingle:
  *   post:
  *     summary: Trigger Sensorise commercial activation for a single ICCID

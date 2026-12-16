@@ -228,31 +228,4 @@ router.put("/UpdateCustomerPlan", ctrl.UpdateCustomerPlan);
  */
 router.delete("/DeleteCustomerPlan", ctrl.DeleteCustomerPlan);
 
-/**
- * @swagger
- * /api/DevicePlanUpload/GetCustomerPlanById/{planId}:
- *   get:
- *     summary: Get a single customer device plan by ID
- *     tags: [Device Plan]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: planId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 10
- *     responses:
- *       200:
- *         description: Customer plan fetched successfully
- *       401:
- *         description: Unauthorized
- *       404:
- *         description: Customer plan not found
- *       500:
- *         description: Server error
- */
-router.get("/GetCustomerPlanById/:planId", ctrl.GetCustomerPlanById);
-
 export default router;

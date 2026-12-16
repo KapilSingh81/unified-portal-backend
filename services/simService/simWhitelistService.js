@@ -313,7 +313,7 @@ export const getSimWhiteRequestParent = async (req = {}, actor) => {
   return { Data: rows, TotalCount: countRow?.TotalCount || 0, PageNumber: page, PageSize: pageSize };
 };
 
-export const getSimWhiteRequestChild = async (req = {}, actor, v2 = false) => {
+export const getSimWhiteRequestChild = async (req = {}, actor) => {
   const page = Math.max(1, Number(req.page) || 1);
   const pageSize = Math.max(1, Math.min(100, Number(req.pageSize) || 20));
   const offset = (page - 1) * pageSize;
@@ -324,7 +324,7 @@ export const getSimWhiteRequestChild = async (req = {}, actor, v2 = false) => {
     filters.push("a.company_id = :companyId");
     replacements.companyId = actor.companyId;
   }
-  if (!v2 || !actor.isAdmin) {
+  if (!actor.isAdmin) {
     filters.push("a.created_by = :userId");
     replacements.userId = actor.userId;
   }

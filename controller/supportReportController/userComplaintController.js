@@ -19,9 +19,7 @@ export const NewComplaintRequest = async (req, res) => {
   }
 };
 
-export const ComplaintDashboard = fetchComplaintDashboard("v1", "Complaint dashboard fetched");
 export const ComplaintDashboardV2 = fetchComplaintDashboard("v2", "Complaint dashboard V2 fetched");
-export const ComplaintDashboardUser = fetchComplaintDashboard("user_v1", "User complaint dashboard fetched");
 export const ComplaintDashboardUserV2 = fetchComplaintDashboard("user_v2", "User complaint dashboard V2 fetched");
 
 /** Assigns a complaint ticket to a support user. */
@@ -37,15 +35,6 @@ export const AssignComplaint = async (req, res) => {
 export const ComplaintResponse = async (req, res) => {
   try {
     return respond(res, await svc.complaintResponse(req.body, req.actor, 1));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
-/** Updates an existing complaint resolution response. */
-export const OldComplaintRequest = async (req, res) => {
-  try {
-    return respond(res, await svc.complaintResponse(req.body, req.actor, 0));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

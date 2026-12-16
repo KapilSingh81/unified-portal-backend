@@ -46,53 +46,6 @@ router.post("/CustomerPayment/CustomerMakePayment", ...portalAuth, ctrl.Customer
 
 /**
  * @swagger
- * /api/CustomerPayment/UpdatePaymentInfo:
- *   post:
- *     summary: Update customer payment gateway callback details
- *     tags: [Customer Payments]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [transactionId]
- *             properties:
- *               transactionId:
- *                 type: string
- *                 format: uuid
- *               payment_status:
- *                 type: string
- *               gateway_name:
- *                 type: string
- *               payment_id:
- *                 type: string
- *               order_id:
- *                 type: string
- *               gateway_status:
- *                 type: string
- *               signature:
- *                 type: string
- *               raw_response:
- *                 type: string
- *     responses:
- *       200:
- *         description: Customer payment updated
- *       400:
- *         description: Payment already finalized
- *       401:
- *         description: Unauthorized
- *       404:
- *         description: Payment transaction not found
- *       500:
- *         description: Internal server error
- */
-router.post("/CustomerPayment/UpdatePaymentInfo", ...portalAuth, ctrl.UpdatePaymentInfo);
-
-/**
- * @swagger
  * /api/Payment/GenerateReceipt:
  *   post:
  *     summary: Generate a manual or cash payment receipt
@@ -186,39 +139,5 @@ router.post("/Payment/GenerateReceipt", ...portalAuth, ctrl.GenerateReceipt);
  *         description: Internal server error
  */
 router.post("/Payment/PaymentDataWithFilter", ...portalAuth, ctrl.PaymentDataWithFilter);
-
-/**
- * @swagger
- * /api/Payment/UpdateReceipt:
- *   post:
- *     summary: Update an existing payment receipt and archive previous snapshot
- *     tags: [Customer Payments]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [request_id]
- *             properties:
- *               request_id:
- *                 type: integer
- *               payment_amount:
- *                 type: number
- *               remarks:
- *                 type: string
- *     responses:
- *       200:
- *         description: Receipt updated
- *       401:
- *         description: Unauthorized
- *       404:
- *         description: Receipt not found
- *       500:
- *         description: Internal server error
- */
-router.post("/Payment/UpdateReceipt", ...portalAuth, ctrl.UpdateReceipt);
 
 export default router;

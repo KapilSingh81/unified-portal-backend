@@ -254,20 +254,6 @@ export const getTaxCalculation = async ({ created_by, ShippingId, fk_subcategory
   };
 };
 
-export const updateRazorPaymentAsync = async ({ payment_id }) => {
-  if (!payment_id) return { status: 400, message: "payment_id is required" };
-  const keyId = process.env.RAZORPAY_KEY_ID || "";
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-  const res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(payment_id)}`, {
-    headers: { Authorization: `Basic ${auth}` },
-    signal: AbortSignal.timeout(15000),
-  });
-  const data = await res.json();
-  if (!res.ok) return { status: res.status, message: data?.error?.description || "Razorpay fetch failed", data };
-  return { status: 200, message: "Razorpay payment fetched", data };
-};
-
 export const getOrderRequestDetails = async ({ pk_request_id, created_by }, actor) => {
   const replacements = { reqId: Number(pk_request_id), companyId: actor.companyId };
   const filters = ["l.fk_request_id = :reqId", "l.fk_order_header_id = 2"];

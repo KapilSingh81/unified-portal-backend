@@ -120,15 +120,6 @@ export const ModifySimInformationBySkylabs = async (req, res) => {
   }
 };
 
-/** Triggers Sensorise commercial activation from raw payload. */
-export const GenerateCommercialActivation = async (req, res) => {
-  try {
-    return respond(res, await svc.generateCommercialActivation(req.body, req.actor));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Triggers Sensorise commercial activation for a single ICCID. */
 export const GenerateCommercialActivationSingle = async (req, res) => {
   try {

@@ -48,29 +48,6 @@ router.get("/getDeviceMakeMasterList", ctrl.getDeviceMakeMasterList);
 
 /**
  * @swagger
- * /api/DeviceMakeMaster/getDeviceMakeMasterById:
- *   get:
- *     summary: Get a single device make by ID
- *     tags: [Device Make Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: query
- *         name: deviceMakeId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Device make fetched successfully
- *       404:
- *         description: Device make not found
- */
-router.get("/getDeviceMakeMasterById", ctrl.getDeviceMakeMasterById);
-
-/**
- * @swagger
  * /api/DeviceMakeMaster/AddDeviceMakeMaster:
  *   post:
  *     summary: Add a new device make

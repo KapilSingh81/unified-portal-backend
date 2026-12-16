@@ -3,8 +3,6 @@ import { IdProofTypes } from "../../models/index.js";
 export const getIdProofList = async () =>
   IdProofTypes.findAll({ order: [["OrderNo", "ASC"], ["Id", "ASC"]], raw: true });
 
-export const getIdProofById = async (id) => IdProofTypes.findByPk(id, { raw: true });
-
 export const addIdProof = async ({ IdType }) => {
   const name = String(IdType || "").trim();
   if (!name) return { status: 400, message: "IdType is required" };

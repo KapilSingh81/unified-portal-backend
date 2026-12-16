@@ -24,9 +24,6 @@ export const getMasterSimProfileList = async ({ pageNumber = 1, pageSize = 25, s
   return { Data: rows, TotalCount: count, PageNumber: page, PageSize: limit };
 };
 
-export const getMasterSimProfileById = async (id) =>
-  master_sim_profile.findOne({ where: { pk_sim_profile_id: id, Deleted: false }, raw: true });
-
 export const createMasterSimProfile = async (dto, userId) => {
   const name = String(dto.sim_profile_name || "").trim();
   if (!name) return { status: 400, message: "sim_profile_name is required" };

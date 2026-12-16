@@ -2,20 +2,8 @@ import { Op, QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { maste_plan_sub_category } from "../../models/index.js";
 
-export const getPlanSubCategoryList = async (categoryId = null, subcategoryId = null) => {
-  const filters = [];
-  const replacements = {};
-  if (categoryId && Number(categoryId) > 0) {
-    filters.push("cat.pk_category_id = :categoryId");
-    replacements.categoryId = Number(categoryId);
-  }
-  if (subcategoryId && Number(subcategoryId) > 0) {
-    filters.push("sub.pk_sub_category_id = :subcategoryId");
-    replacements.subcategoryId = Number(subcategoryId);
-  }
-  const extraWhere = filters.length ? `AND ${filters.join(" AND ")}` : "";
-
-  return sequelize.query(
+export const getPlanSubCategoryList = async () =>
+  sequelize.query(
     `SELECT cat.pk_category_id AS plan_category_id,
             cat.category_name,
             sub.pk_sub_category_id,
@@ -24,10 +12,9 @@ export const getPlanSubCategoryList = async (categoryId = null, subcategoryId = 
      FROM master_plan_category cat
      INNER JOIN maste_plan_sub_category sub ON cat.pk_category_id = sub.fk_category_id
      WHERE cat.is_deleted = 0 AND cat.is_active = 1
-       AND sub.is_deleted = 0 AND sub.is_active = 1 ${extraWhere}`,
-    { replacements, type: QueryTypes.SELECT }
+       AND sub.is_deleted = 0 AND sub.is_active = 1`,
+    { type: QueryTypes.SELECT }
   );
-};
 
 export const createPlanSubCategory = async ({ fk_category_id, sub_category_name, validityInDays }, userId) => {
   const name = String(sub_category_name || "").trim();

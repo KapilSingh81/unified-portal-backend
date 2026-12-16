@@ -2,15 +2,14 @@ import ResponseService from "../../utils/httpService.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/planService/planCategoryService.js";
 
-/** Lists plan categories filtered by planId or role access. */
+/** Lists plan categories filtered by role access. */
 export const GetPlanCategoryList = async (req, res) => {
   try {
-    const planId = req.params.planId;
-    if (!planId && !req.actor.isAdmin) {
+    if (!req.actor.isAdmin) {
       const data = await svc.getPlanCategoryListByUserId(req.actor);
       return ResponseService.success(res, "Plan categories fetched successfully", data);
     }
-    const data = await svc.getPlanCategoryList(planId);
+    const data = await svc.getPlanCategoryList();
     return ResponseService.success(res, "Plan categories fetched successfully", data);
   } catch (err) {
     return ResponseService.error(res, err.message);

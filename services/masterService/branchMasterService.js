@@ -7,9 +7,6 @@ export const getAllBranches = async (companyId) =>
     raw: true,
   });
 
-export const getBranchById = async (id, companyId) =>
-  master_branch.findOne({ where: { pk_branch_id: Number(id), company_id: companyId, deleted: false }, raw: true });
-
 export const addBranch = async (dto, actor) => {
   const now = new Date();
   return master_branch.create({

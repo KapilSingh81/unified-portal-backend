@@ -5,7 +5,6 @@ import {
   userModel,
   user_profile,
   customer_payment,
-  customer_payment_history,
   customer_payment_transaction,
 } from "../../models/index.js";
 import { generateVoucherNo, saveUploadedAsset } from "../../utils/portalHelpers.js";
@@ -110,28 +109,6 @@ export const customerMakePayment = async ({ amount }, actor) => {
   };
 };
 
-export const updateCustomerPaymentInfo = async (dto, actor) => {
-  const row = await customer_payment_transaction.findOne({
-    where: { pk_pay_transaction_id: dto.transactionId, ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }) },
-  });
-  if (!row) return { status: 404, message: "Payment transaction not found" };
-  if (["success", "failed"].includes(String(row.payment_status).toLowerCase())) {
-    return { status: 400, message: "Payment already finalized" };
-  }
-  const now = new Date();
-  await row.update({
-    payment_status: dto.payment_status || row.payment_status,
-    gateway_name: dto.gateway_name ?? row.gateway_name,
-    payment_id: dto.payment_id ?? row.payment_id,
-    order_id: dto.order_id ?? row.order_id,
-    gateway_status: dto.gateway_status ?? row.gateway_status,
-    signature: dto.signature ?? row.signature,
-    raw_response: dto.raw_response ?? row.raw_response,
-    payment_posted_on: now,
-  });
-  return { status: 200, message: "Customer payment updated", data: { transactionId: row.pk_pay_transaction_id, payment_status: row.payment_status, payment_posted_on: now } };
-};
-
 export const generateCashReceipt = async (reqBody, actor) => {
   const mode = Number(reqBody.payment_mode_id || 1001);
   const voucherNo = await generateVoucherNo(mode);
@@ -192,29 +169,4 @@ export const paymentDataWithFilter = async (reqBody, actor) => {
   const cash = rows.filter((r) => Number(r.payment_mode_id) === 1001).reduce((s, r) => s + Number(r.payment_amount || 0), 0);
   const online = rows.filter((r) => Number(r.payment_mode_id) === 1002).reduce((s, r) => s + Number(r.payment_amount || 0), 0);
   return { cash, online, data: rows };
-};
-
-export const updateReceipt = async (reqBody, actor) => {
-  const existing = await customer_payment.findOne({
-    where: { request_id: Number(reqBody.request_id), ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }) },
-  });
-  if (!existing) return { status: 404, message: "Receipt not found" };
-  const now = new Date();
-
-  await sequelize.transaction(async (transaction) => {
-    const snapshot = existing.get({ plain: true });
-    delete snapshot.request_id;
-    await customer_payment_history.create(snapshot, { transaction });
-    await existing.update(
-      {
-        payment_amount: reqBody.payment_amount !== undefined ? Number(reqBody.payment_amount) : existing.payment_amount,
-        ismodify: 1,
-        remarks: reqBody.remarks ?? existing.remarks,
-        updated_by: actor.userId,
-        updated_date: now,
-      },
-      { transaction }
-    );
-  });
-  return { status: 200, message: "Receipt updated", data: existing };
 };

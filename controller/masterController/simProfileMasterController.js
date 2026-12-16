@@ -11,17 +11,6 @@ export const GetAllSimProfileService = async (req, res) => {
   }
 };
 
-/** Fetches a single SIM profile master record by ID. */
-export const GetSimProfileById = async (req, res) => {
-  try {
-    const row = await svc.getMasterSimProfileById(req.params.id);
-    if (!row) return ResponseService.notFound(res, "SIM profile not found");
-    return ResponseService.success(res, "SIM profile fetched successfully", row);
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Creates a SIM profile master record. */
 export const CreateSimProfileMaster = async (req, res) => {
   try {

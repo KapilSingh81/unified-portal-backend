@@ -38,14 +38,3 @@ export const DeleteCustomerPlan = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
-
-/** Fetches a single customer device plan by ID. */
-export const GetCustomerPlanById = async (req, res) => {
-  try {
-    const data = await svc.getCustomerPlanById(req.params.planId, req.actor);
-    if (!data) return ResponseService.notFound(res, "Customer plan not found");
-    return ResponseService.success(res, "Customer plan fetched successfully", data);
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};

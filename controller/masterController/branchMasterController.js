@@ -10,17 +10,6 @@ export const GetAllBranches = async (req, res) => {
   }
 };
 
-/** Fetches a branch by ID. */
-export const GetBranchById = async (req, res) => {
-  try {
-    const branch = await svc.getBranchById(req.params.id, req.actor.companyId);
-    if (!branch) return ResponseService.notFound(res, "Branch not found");
-    return ResponseService.success(res, "Branch fetched successfully", branch);
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Creates a branch master record. */
 export const AddBranch = async (req, res) => {
   try {

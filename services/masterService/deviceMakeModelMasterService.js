@@ -24,12 +24,6 @@ export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pa
   return { data: rows, totalCount: count, pageNumber: page, pageSize: limit };
 };
 
-export const getDeviceMakeModelById = async (id) =>
-  master_device_make_model.findOne({ where: { pk_device_model_id: id, is_deleted: false }, raw: true });
-
-export const getDeviceMakeModelsByMakeId = async (makeId) =>
-  master_device_make_model.findAll({ where: { fk_device_make_id: makeId, is_deleted: false }, raw: true });
-
 export const addDeviceMakeModel = async ({ device_model_name, fk_device_make_id }, userId) => {
   const name = String(device_model_name || "").trim();
   if (!name || !fk_device_make_id) return { status: 400, message: "device_model_name and fk_device_make_id are required" };

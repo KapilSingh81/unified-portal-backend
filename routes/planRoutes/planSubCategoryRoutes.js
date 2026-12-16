@@ -32,39 +32,6 @@ router.get("/GetPlanSubCategoryList", ctrl.GetPlanSubCategoryList);
 
 /**
  * @swagger
- * /api/DevicePlanSubCategory/GetPlanSubCategoryList/{categoryId}/{subcategoryId}:
- *   get:
- *     summary: Get plan subcategories filtered by categoryId and/or subcategoryId
- *     tags: [Plan SubCategory]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: categoryId
- *         required: true
- *         schema:
- *           type: integer
- *         description: Plan category ID (0 for all)
- *         example: 1
- *       - in: path
- *         name: subcategoryId
- *         required: true
- *         schema:
- *           type: integer
- *         description: Plan subcategory ID (0 for all)
- *         example: 0
- *     responses:
- *       200:
- *         description: Plan subcategories fetched successfully
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Server error
- */
-router.get("/GetPlanSubCategoryList/:categoryId/:subcategoryId", ctrl.GetPlanSubCategoryList);
-
-/**
- * @swagger
  * /api/DevicePlanSubCategory/CreatePlanSubCategory:
  *   post:
  *     summary: Create a plan subcategory

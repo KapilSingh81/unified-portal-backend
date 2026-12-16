@@ -2,18 +2,11 @@ import { Op, QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { master_plan_category, sim_master } from "../../models/index.js";
 
-export const getPlanCategoryList = async (planId = null) => {
-  if (planId) {
-    return master_plan_category.findAll({
-      where: { pk_category_id: Number(planId), is_deleted: false, is_active: true },
-      raw: true,
-    });
-  }
-  return master_plan_category.findAll({
+export const getPlanCategoryList = async () =>
+  master_plan_category.findAll({
     where: { is_deleted: false, is_active: true },
     raw: true,
   });
-};
 
 export const getPlanCategoryListByUserId = async (actor) => {
   const effectiveUserId = actor.userId;

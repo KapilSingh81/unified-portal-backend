@@ -19,9 +19,6 @@ export const getDeviceMakeList = async ({ searchText = "", pageNumber = 1, pageS
   return { data: rows, totalCount: count, pageNumber: page, pageSize: limit };
 };
 
-export const getDeviceMakeById = async (id) =>
-  master_device_make.findOne({ where: { pk_device_make_id: id, is_deleted: false }, raw: true });
-
 export const addDeviceMake = async ({ device_make_name }, userId) => {
   const name = String(device_make_name || "").trim();
   if (!name) return { status: 400, message: "device_make_name is required" };

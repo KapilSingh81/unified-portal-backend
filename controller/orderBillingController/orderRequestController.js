@@ -74,15 +74,6 @@ export const GetTaxCalculation = async (req, res) => {
   }
 };
 
-/** Updates Razorpay payment transaction status asynchronously. */
-export const UpdateRazorPaymentAsync = async (req, res) => {
-  try {
-    return respond(res, await svc.updateRazorPaymentAsync(req.body));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Lists line-item details for an order request. */
 export const GetOrderRequestDetails = async (req, res) => {
   try {

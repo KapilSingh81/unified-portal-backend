@@ -11,17 +11,6 @@ export const getDeviceMakeMasterList = async (req, res) => {
   }
 };
 
-/** Fetches a single device make by ID. */
-export const getDeviceMakeMasterById = async (req, res) => {
-  try {
-    const row = await svc.getDeviceMakeById(req.query.deviceMakeId || req.params.id);
-    if (!row) return ResponseService.notFound(res, "Device make not found");
-    return ResponseService.success(res, "Device make fetched successfully", row);
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Creates a device make master record. */
 export const AddDeviceMakeMaster = async (req, res) => {
   try {

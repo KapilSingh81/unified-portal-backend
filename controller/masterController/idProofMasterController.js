@@ -11,17 +11,6 @@ export const GetIDProofList = async (_req, res) => {
   }
 };
 
-/** Fetches a single ID proof type by ID. */
-export const GetIDProofById = async (req, res) => {
-  try {
-    const row = await svc.getIdProofById(req.query.id || req.params.id);
-    if (!row) return ResponseService.notFound(res, "ID proof type not found");
-    return ResponseService.success(res, "ID proof type fetched successfully", row);
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Creates an ID proof type. */
 export const AddIdProof = async (req, res) => {
   try {

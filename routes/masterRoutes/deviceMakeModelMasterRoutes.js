@@ -53,52 +53,6 @@ router.get("/GetDeviceMakeModelMasterList", ctrl.GetDeviceMakeModelMasterList);
 
 /**
  * @swagger
- * /api/DeviceMakeModel/GetDeviceMakeModelMasterById:
- *   get:
- *     summary: Get a single device model by ID
- *     tags: [Device Make Model Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: query
- *         name: deviceMakeModelId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Device model fetched successfully
- *       404:
- *         description: Device model not found
- */
-router.get("/GetDeviceMakeModelMasterById", ctrl.GetDeviceMakeModelMasterById);
-
-/**
- * @swagger
- * /api/DeviceMakeModel/GetDeviceMakeModelListByMakeId:
- *   get:
- *     summary: Get device models for a given device make ID
- *     tags: [Device Make Model Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: query
- *         name: deviceMakeId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Device models fetched successfully
- *       401:
- *         description: Unauthorized
- */
-router.get("/GetDeviceMakeModelListByMakeId", ctrl.GetDeviceMakeModelListByMakeId);
-
-/**
- * @swagger
  * /api/DeviceMakeModel/AddDeviceMakeModelMaster:
  *   post:
  *     summary: Add a new device make model

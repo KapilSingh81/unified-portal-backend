@@ -65,19 +65,10 @@ export const GetSimWhiteRequestParent = async (req, res) => {
   }
 };
 
-/** Lists SIM whitelist child records (v1). */
-export const GetSimWhiteRequestChild = async (req, res) => {
-  try {
-    return ResponseService.success(res, "Whitelist children fetched", await svc.getSimWhiteRequestChild(req.body, req.actor, false));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Lists SIM whitelist child records (v2). */
 export const GetSimWhiteRequestChildV2 = async (req, res) => {
   try {
-    return ResponseService.success(res, "Whitelist children V2 fetched", await svc.getSimWhiteRequestChild(req.body, req.actor, true));
+    return ResponseService.success(res, "Whitelist children V2 fetched", await svc.getSimWhiteRequestChild(req.body, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

@@ -32,31 +32,6 @@ router.get("/GetPlanCategoryList", ctrl.GetPlanCategoryList);
 
 /**
  * @swagger
- * /api/DevicePlan/GetPlanCategoryList/{planId}:
- *   get:
- *     summary: Get plan category by ID
- *     tags: [Plan Category]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: planId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Plan categories fetched successfully
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Server error
- */
-router.get("/GetPlanCategoryList/:planId", ctrl.GetPlanCategoryList);
-
-/**
- * @swagger
  * /api/DevicePlan/CreatePlanCategory:
  *   post:
  *     summary: Create a plan category

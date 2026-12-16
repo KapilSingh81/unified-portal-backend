@@ -30,29 +30,6 @@ router.get("/", ctrl.GetAllBranches);
 
 /**
  * @swagger
- * /api/branch/{id}:
- *   get:
- *     summary: Get a branch by ID
- *     tags: [Branch Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Branch fetched successfully
- *       404:
- *         description: Branch not found
- */
-router.get("/:id", ctrl.GetBranchById);
-
-/**
- * @swagger
  * /api/branch:
  *   post:
  *     summary: Create a new branch

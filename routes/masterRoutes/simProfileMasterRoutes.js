@@ -141,27 +141,4 @@ router.post("/UpdateSimProfileMaster", ctrl.UpdateSimProfileMaster);
  */
 router.get("/DeleteSimProfileMaster", ctrl.DeleteSimProfileMaster);
 
-/**
- * @swagger
- * /api/MasterSimProfile/{id}:
- *   get:
- *     summary: Get a SIM profile master record by ID
- *     tags: [SIM Profile Master]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: SIM profile fetched successfully
- *       404:
- *         description: SIM profile not found
- */
-router.get("/:id", ctrl.GetSimProfileById);
-
 export default router;

@@ -154,85 +154,49 @@ const fetchComplaintLogsMap = async (complaintIds) => {
   return map;
 };
 
-export const getComplaintDashboard = async ({ request_by, status_id = 0 }, actor, mode = "v1") => {
+export const getComplaintDashboard = async ({ request_by, status_id = 0 }, actor, mode = "v2") => {
   const reqBy = request_by || actor.userId;
   const companyFilter = actor.isSuperAdmin ? "" : "AND uc.company_id = :companyId";
-  const isAssignedMode = mode === "user_v1" || mode === "user_v2";
+  const isAssignedMode = mode === "user_v2";
   const ownerFilter = isAssignedMode
     ? "uc.fk_assign_user_id = :reqBy"
     : actor.isAdmin
     ? "uc.company_id = :companyId"
     : "(uc.fk_parent_id = :reqBy OR uc.fk_client_id = :reqBy OR uc.complaint_by = :reqBy)";
 
-  if (mode === "v2" || mode === "user_v2") {
-    const statusFilter = Number(status_id) === 0 ? 1 : Number(status_id);
-    const [counts] = await sequelize.query(
-      `SELECT SUM(CASE WHEN fk_complaint_status_id = 1 THEN 1 ELSE 0 END) AS Pending,
-              SUM(CASE WHEN fk_complaint_status_id = 2 THEN 1 ELSE 0 END) AS Processing,
-              SUM(CASE WHEN fk_complaint_status_id = 3 THEN 1 ELSE 0 END) AS Dispatched,
-              SUM(CASE WHEN fk_complaint_status_id = 4 THEN 1 ELSE 0 END) AS Rejected
-       FROM user_complaint uc WHERE ${ownerFilter} ${companyFilter}`,
-      { replacements: { reqBy, companyId: actor.companyId }, type: QueryTypes.SELECT }
-    );
-
-    const rows = await sequelize.query(
-      `SELECT uc.*, cm.complaint_name, rt.ref_type_name, rs.request_status_name,
-              cp.priority_name, ec.first_name AS client_name, up.org_name AS client_org,
-              ep.first_name AS parent_name, ea.first_name AS assign_user_name
-       FROM user_complaint uc
-       LEFT JOIN complaint_master cm ON uc.fk_complaint_category_id = cm.pk_complaint_id
-       LEFT JOIN master_refrence_type rt ON uc.fk_ref_id = rt.pk_reftye_id
-       LEFT JOIN request_status rs ON uc.fk_complaint_status_id = rs.request_status_id
-       LEFT JOIN master_complaint_priority cp ON uc.fk_complaint_priority = cp.pk_priority_id
-       LEFT JOIN user_master ec ON uc.fk_client_id = ec.id
-       LEFT JOIN user_profile up ON ec.id = up.user_id
-       LEFT JOIN user_master ep ON uc.fk_parent_id = ep.id
-       LEFT JOIN user_master ea ON uc.fk_assign_user_id = ea.id
-       WHERE ${ownerFilter} ${companyFilter} AND uc.fk_complaint_status_id = :statusFilter
-       ORDER BY uc.pk_complaint_id DESC`,
-      { replacements: { reqBy, companyId: actor.companyId, statusFilter }, type: QueryTypes.SELECT }
-    );
-    const logMap = await fetchComplaintLogsMap(rows.map((r) => r.pk_complaint_id));
-    return {
-      Pending: Number(counts?.Pending || 0),
-      Processing: Number(counts?.Processing || 0),
-      Dispatched: Number(counts?.Dispatched || 0),
-      Rejected: Number(counts?.Rejected || 0),
-      ComplaintList: rows.map((r) => ({ ...r, logs: logMap.get(String(r.pk_complaint_id)) || [] })),
-    };
-  }
-
-  const isUserAssigned = mode === "user_v1";
+  const statusFilter = Number(status_id) === 0 ? 1 : Number(status_id);
   const [counts] = await sequelize.query(
-    `SELECT SUM(CASE WHEN is_closed = 0 THEN 1 ELSE 0 END) AS [Open],
-            SUM(CASE WHEN is_closed = 1 THEN 1 ELSE 0 END) AS [Close]
+    `SELECT SUM(CASE WHEN fk_complaint_status_id = 1 THEN 1 ELSE 0 END) AS Pending,
+            SUM(CASE WHEN fk_complaint_status_id = 2 THEN 1 ELSE 0 END) AS Processing,
+            SUM(CASE WHEN fk_complaint_status_id = 3 THEN 1 ELSE 0 END) AS Dispatched,
+            SUM(CASE WHEN fk_complaint_status_id = 4 THEN 1 ELSE 0 END) AS Rejected
      FROM user_complaint uc WHERE ${ownerFilter} ${companyFilter}`,
     { replacements: { reqBy, companyId: actor.companyId }, type: QueryTypes.SELECT }
   );
 
-  const extraWhere = isUserAssigned
-    ? "AND uc.fk_complaint_status_id = :statusFilter"
-    : "AND uc.is_closed = :statusFilter";
-  const statusFilter = isUserAssigned && Number(status_id) === 0 ? 1 : Number(status_id);
-
   const rows = await sequelize.query(
     `SELECT uc.*, cm.complaint_name, rt.ref_type_name, rs.request_status_name,
-            cp.priority_name, ec.first_name AS client_name, ea.first_name AS assign_user_name
+            cp.priority_name, ec.first_name AS client_name, up.org_name AS client_org,
+            ep.first_name AS parent_name, ea.first_name AS assign_user_name
      FROM user_complaint uc
      LEFT JOIN complaint_master cm ON uc.fk_complaint_category_id = cm.pk_complaint_id
      LEFT JOIN master_refrence_type rt ON uc.fk_ref_id = rt.pk_reftye_id
      LEFT JOIN request_status rs ON uc.fk_complaint_status_id = rs.request_status_id
      LEFT JOIN master_complaint_priority cp ON uc.fk_complaint_priority = cp.pk_priority_id
      LEFT JOIN user_master ec ON uc.fk_client_id = ec.id
+     LEFT JOIN user_profile up ON ec.id = up.user_id
+     LEFT JOIN user_master ep ON uc.fk_parent_id = ep.id
      LEFT JOIN user_master ea ON uc.fk_assign_user_id = ea.id
-     WHERE ${ownerFilter} ${companyFilter} ${extraWhere}
+     WHERE ${ownerFilter} ${companyFilter} AND uc.fk_complaint_status_id = :statusFilter
      ORDER BY uc.pk_complaint_id DESC`,
     { replacements: { reqBy, companyId: actor.companyId, statusFilter }, type: QueryTypes.SELECT }
   );
   const logMap = await fetchComplaintLogsMap(rows.map((r) => r.pk_complaint_id));
   return {
-    Open: Number(counts?.Open || 0),
-    Close: Number(counts?.Close || 0),
+    Pending: Number(counts?.Pending || 0),
+    Processing: Number(counts?.Processing || 0),
+    Dispatched: Number(counts?.Dispatched || 0),
+    Rejected: Number(counts?.Rejected || 0),
     ComplaintList: rows.map((r) => ({ ...r, logs: logMap.get(String(r.pk_complaint_id)) || [] })),
   };
 };

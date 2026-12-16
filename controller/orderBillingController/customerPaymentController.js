@@ -11,15 +11,6 @@ export const CustomerMakePayment = async (req, res) => {
   }
 };
 
-/** Updates customer payment gateway callback details. */
-export const UpdatePaymentInfo = async (req, res) => {
-  try {
-    return respond(res, await svc.updateCustomerPaymentInfo(req.body, req.actor));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
 /** Generates a manual/cash payment receipt. */
 export const GenerateReceipt = async (req, res) => {
   try {
@@ -33,15 +24,6 @@ export const GenerateReceipt = async (req, res) => {
 export const PaymentDataWithFilter = async (req, res) => {
   try {
     return ResponseService.success(res, "Payments fetched", await svc.paymentDataWithFilter(req.body, req.actor));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
-/** Updates or approves an existing payment receipt. */
-export const UpdateReceipt = async (req, res) => {
-  try {
-    return respond(res, await svc.updateReceipt(req.body, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

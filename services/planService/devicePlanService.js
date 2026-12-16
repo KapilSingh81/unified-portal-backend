@@ -176,34 +176,6 @@ export const getCustomerPlansPaginated = async ({ pageNumber = 1, pageSize = 10,
   return { TotalRecords: countRow?.TotalRecords || 0, CurrentPage: page, PageSize: limit, Data: rows };
 };
 
-export const getCustomerPlanById = async (planId, actor) => {
-  const companyFilter = actor.isSuperAdmin ? "" : "AND p.company_id = :companyId";
-  const rows = await sequelize.query(
-    `SELECT p.pk_plan_id AS PlanId, p.company_id AS CompanyId, p.user_id AS UserId,
-            p.fk_category_id AS CategoryId, c.category_name AS CategoryName,
-            p.fk_sub_category_id AS SubCategoryId, sc.sub_category_name AS SubCategoryName,
-            p.fk_device_category_id AS DeviceCategoryId, dc.device_category_name AS DeviceCategoryName,
-            p.fk_device_subcategory_id AS DeviceSubCategoryId, dsc.device_subcategory_name AS DeviceSubCategoryName,
-            p.fk_integrator_code AS IntegratorCode, si.integrator_name AS IntegratorName,
-            p.fk_backend_id AS BackendId, b.BackendName,
-            p.fk_sim_profile_id AS SimProfileId, sp.sim_profile_name AS SimProfileName,
-            p.days AS Days, p.extra_days AS ExtraDays, p.plan_rate AS PlanRate,
-            p.plan_start_date AS PlanStartDate, p.plan_end_date AS PlanEndDate, p.is_active AS IsActive,
-            p.created_by AS CreatedBy, p.created_on AS CreatedOn, p.updated_by AS UpdatedBy, p.updated_on AS UpdatedOn
-     FROM customer_plan_master p
-     INNER JOIN master_plan_category c ON p.fk_category_id = c.pk_category_id
-     INNER JOIN maste_plan_sub_category sc ON p.fk_sub_category_id = sc.pk_sub_category_id
-     INNER JOIN store_device_category dc ON p.fk_device_category_id = dc.pk_device_category_id
-     INNER JOIN store_device_subcategory dsc ON p.fk_device_subcategory_id = dsc.pk_device_subcategory_id
-     INNER JOIN sim_integrator_master si ON p.fk_integrator_code = si.integrator_code
-     LEFT JOIN Backend_Master b ON p.fk_backend_id = b.BackendId
-     LEFT JOIN master_sim_profile sp ON p.fk_sim_profile_id = sp.pk_sim_profile_id
-     WHERE p.pk_plan_id = :planId AND p.is_deleted = 0 ${companyFilter}`,
-    { replacements: { planId: Number(planId), companyId: actor.companyId }, type: QueryTypes.SELECT }
-  );
-  return rows[0] || null;
-};
-
 export const updateCustomerPlan = async (reqBody, actor) => {
   const planId = Number(reqBody.PlanId ?? reqBody.pk_plan_id);
   const where = { pk_plan_id: planId, is_deleted: false };

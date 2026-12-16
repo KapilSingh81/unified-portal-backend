@@ -398,36 +398,6 @@ router.post("/GetTaxCalculation", ctrl.GetTaxCalculation);
 
 /**
  * @swagger
- * /api/Request/UpdateRazorPaymentAsync:
- *   post:
- *     summary: Fetch and verify a Razorpay payment status by payment ID
- *     tags: [Order Requests]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [payment_id]
- *             properties:
- *               payment_id:
- *                 type: string
- *     responses:
- *       200:
- *         description: Razorpay payment fetched
- *       400:
- *         description: payment_id is required or Razorpay request failed
- *       401:
- *         description: Unauthorized
- *       500:
- *         description: Internal server error
- */
-router.post("/UpdateRazorPaymentAsync", ctrl.UpdateRazorPaymentAsync);
-
-/**
- * @swagger
  * /api/Request/GetOrderRequestDetails:
  *   post:
  *     summary: Get issued device line-item details for an order request
