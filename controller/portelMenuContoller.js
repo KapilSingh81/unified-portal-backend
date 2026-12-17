@@ -7,6 +7,61 @@ import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
+const FIXED_SIDEBAR_MODULE_ID = (process.env.SYSTEM_SETUP_MODULE_ID || 'a0b3158b-733b-4e67-8d8e-9b1a8758a5f1').toLowerCase();
+
+/** Fixed sidebar module (matched by stable ID or root '/' URL so renaming it in UI always works). */
+export const isFixedSidebarModule = (mod) =>
+    Boolean(mod && (String(mod.id).toLowerCase() === FIXED_SIDEBAR_MODULE_ID || mod.url === '/'));
+
+const buildModuleMenuTree = (menus, effective, grantFullAccess) => {
+    const flagsOf = (menuId) =>
+        Object.fromEntries(FLAGS.map((f) => [f, grantFullAccess ? true : (effective.get(menuId)?.[f] ?? false)]));
+
+    // visible menus + their parents
+    const menuById = new Map(menus.map((m) => [m.id, m]));
+    const visible = new Set();
+    for (const m of menus) {
+        const p = effective.get(m.id);
+        const hasAny = grantFullAccess || (p && FLAGS.some((f) => p[f]));
+        if (!hasAny) continue;
+        visible.add(m.id);
+        let parentId = m.parent_menu_id;
+        while (parentId && menuById.has(parentId) && !visible.has(parentId)) {
+            visible.add(parentId);
+            parentId = menuById.get(parentId).parent_menu_id;
+        }
+    }
+
+    // build tree
+    const nodes = new Map();
+    for (const m of menus) {
+        if (visible.has(m.id)) nodes.set(m.id, { ...m, ...flagsOf(m.id), children: [] });
+    }
+    const rootsByModule = new Map();
+    for (const node of nodes.values()) {
+        const parent = node.parent_menu_id && nodes.get(node.parent_menu_id);
+        if (parent) parent.children.push(node);
+        else {
+            if (!rootsByModule.has(node.module_id)) rootsByModule.set(node.module_id, []);
+            rootsByModule.get(node.module_id).push(node);
+        }
+    }
+
+    // shape that the sidebar (MenuItem) understands
+    const toItem = (m) => ({
+        id: m.id,
+        label: m.name,
+        route: m.url ?? undefined,
+        iconPath: m.icon ?? undefined,
+        can_view: m.can_view,
+        can_add: m.can_add,
+        can_edit: m.can_edit,
+        can_delete: m.can_delete,
+        children: m.children.length ? m.children.map(toItem) : undefined,
+    });
+
+    return { rootsByModule, toItem };
+};
 
 export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const role = await roleModel.findOne({ where: { id: roleId, is_deleted: false }, raw: true });
@@ -40,6 +95,52 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 can_delete: false,
             },
         ];
+
+        const activeModules = await moduleModel.findAll({
+            where: { is_deleted: false, status: true },
+            attributes: ['id', 'name', 'url', 'icon'],
+            order: [['name', 'ASC']],
+            raw: true,
+        });
+        const sidebarModules = activeModules.filter(isFixedSidebarModule);
+
+        if (sidebarModules.length) {
+            const sidebarModuleIds = sidebarModules.map((m) => m.id);
+            const allSidebarMenus = await menuModel.findAll({
+                where: { module_id: sidebarModuleIds, is_deleted: false, status: true },
+                attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id'],
+                order: [['name', 'ASC']],
+                raw: true,
+            });
+            const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
+            const menusByModule = new Map();
+            for (const menu of allSidebarMenus) {
+                if (!menusByModule.has(menu.module_id)) menusByModule.set(menu.module_id, []);
+                menusByModule.get(menu.module_id).push(menu);
+            }
+
+            for (const mod of sidebarModules) {
+                const modMenus = menusByModule.get(mod.id) ?? [];
+                if (!modMenus.length) continue;
+
+                const { rootsByModule, toItem } = buildModuleMenuTree(modMenus, effective, isAdmin);
+                const roots = rootsByModule.get(mod.id) ?? [];
+                if (roots.length) {
+                    defaultMenus.push({
+                        id: mod.id,
+                        label: mod.name,
+                        iconPath: mod.icon ?? undefined,
+                        section: 'Overview',
+                        can_view: true,
+                        can_add: isAdmin,
+                        can_edit: isAdmin,
+                        can_delete: isAdmin,
+                        children: roots.map(toItem),
+                    });
+                }
+            }
+        }
+
         return { is_admin: isAdmin, menus: defaultMenus, modules: defaultMenus };
     }
 
@@ -53,7 +154,9 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         return { notFound: true };
     }
 
-    if (!isAdmin) {
+    const isSidebarModule = isFixedSidebarModule(modules[0]);
+
+    if (!isAdmin && !isSidebarModule) {
         const now = new Date();
         const payments = await userModulePaymentModel.findAll({
             where: { user_id: userId, module_id: moduleId, is_paid: true },
@@ -101,53 +204,9 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     }
     const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
-    const grantFullAccess = isAdmin || !hasExplicitModulePerms;
+    const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
 
-    const flagsOf = (menuId) =>
-        Object.fromEntries(FLAGS.map((f) => [f, grantFullAccess ? true : (effective.get(menuId)?.[f] ?? false)]));
-
-    // visible menus + their parents
-    const menuById = new Map(menus.map((m) => [m.id, m]));
-    const visible = new Set();
-    for (const m of menus) {
-        const p = effective.get(m.id);
-        const hasAny = grantFullAccess || (p && FLAGS.some((f) => p[f]));
-        if (!hasAny) continue;
-        visible.add(m.id);
-        let parentId = m.parent_menu_id;
-        while (parentId && menuById.has(parentId) && !visible.has(parentId)) {
-            visible.add(parentId);
-            parentId = menuById.get(parentId).parent_menu_id;
-        }
-    }
-
-    // build tree
-    const nodes = new Map();
-    for (const m of menus) {
-        if (visible.has(m.id)) nodes.set(m.id, { ...m, ...flagsOf(m.id), children: [] });
-    }
-    const rootsByModule = new Map();
-    for (const node of nodes.values()) {
-        const parent = node.parent_menu_id && nodes.get(node.parent_menu_id);
-        if (parent) parent.children.push(node);
-        else {
-            if (!rootsByModule.has(node.module_id)) rootsByModule.set(node.module_id, []);
-            rootsByModule.get(node.module_id).push(node);
-        }
-    }
-
-    // shape that the sidebar (MenuItem) understands
-    const toItem = (m) => ({
-        id: m.id,
-        label: m.name,
-        route: m.url ?? undefined,
-        iconPath: m.icon ?? undefined,
-        can_view: m.can_view,
-        can_add: m.can_add,
-        can_edit: m.can_edit,
-        can_delete: m.can_delete,
-        children: m.children.length ? m.children.map(toItem) : undefined,
-    });
+    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess);
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
 
