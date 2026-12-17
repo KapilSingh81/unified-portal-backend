@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { checkMenuAccess, portalAuth } from "../../middleware/portalAuth.js";
 import { excelUpload } from "../../utils/portalHelpers.js";
 import * as ctrl from "../../controller/deviceController/deviceMasterController.js";
@@ -261,5 +262,12 @@ router.post("/UploadDeviceData", checkMenuAccess("Upload Device", "can_add"), ex
  *         description: Internal server error
  */
 router.post("/AddStockDevice", checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
+
+router.post("/UpdateStockDevice",
+  requireMenuPermission(["/portal/inventory/upload"], "can_edit", "Inventory Section"),
+  ctrl.UpdateStockDevice);
+router.post("/DeleteStockDevice",
+  requireMenuPermission(["/portal/inventory/upload"], "can_delete", "Inventory Section"),
+  ctrl.DeleteStockDevice);
 
 export default router;

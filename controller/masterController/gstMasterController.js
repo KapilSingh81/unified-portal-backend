@@ -28,3 +28,11 @@ export const UpdateGST = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
+
+export const DeleteGST = async (req, res) => {
+  try {
+    return respond(res, await svc.deleteGst(req.body ?? {}));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};

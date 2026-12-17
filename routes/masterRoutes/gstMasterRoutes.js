@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/gstMasterController.js";
 
@@ -71,7 +72,7 @@ router.get("/GetGSTList", ctrl.GetGSTList);
  *       409:
  *         description: GST slab already exists for this HSN and IGST
  */
-router.post("/CreateGST", ctrl.CreateGST);
+router.post("/CreateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_add", "Inventory Section"), ctrl.CreateGST);
 
 /**
  * @swagger
@@ -120,6 +121,10 @@ router.post("/CreateGST", ctrl.CreateGST);
  *       409:
  *         description: GST slab already exists
  */
-router.post("/UpdateGST", ctrl.UpdateGST);
+router.post("/UpdateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_edit", "Inventory Section"), ctrl.UpdateGST);
+
+router.post("/DeleteGST",
+  requireMenuPermission(["/portal/inventory/hsn-master"], "can_delete", "Inventory Section"),
+  ctrl.DeleteGST);
 
 export default router;

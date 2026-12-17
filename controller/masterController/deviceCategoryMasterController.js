@@ -28,3 +28,12 @@ export const UpdateDeviceCategoryData = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
+
+/** Soft deletes an unused product type. */
+export const DeleteDeviceCategoryData = async (req, res) => {
+  try {
+    return respond(res, await svc.deleteDeviceCategory(req.body ?? {}));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};

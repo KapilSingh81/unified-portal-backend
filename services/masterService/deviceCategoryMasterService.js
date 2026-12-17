@@ -1,5 +1,6 @@
-import { Op } from "sequelize";
-import { store_device_category } from "../../models/index.js";
+import { Op, Transaction } from "sequelize";
+import { sequelize } from "../../config/db.config.js";
+import { store_device_category, store_device_subcategory } from "../../models/index.js";
 
 export const getDeviceCategoryList = async () =>
   store_device_category.findAll({ where: { IsDeleted: 0 }, raw: true });
@@ -28,9 +29,31 @@ export const updateDeviceCategory = async ({ pk_device_category_id, device_categ
   });
   if (dup) return { status: 409, message: "Device category already exists" };
 
-  const existing = await store_device_category.findByPk(pk_device_category_id);
+  const existing = await store_device_category.findOne({ where: { pk_device_category_id, IsDeleted: 0 } });
   if (!existing) return { status: 404, message: "Device category not found" };
 
   await existing.update({ device_category_name: name, updated_date: new Date() });
   return { status: 200, message: "Device category updated successfully", data: existing };
+};
+
+export const deleteDeviceCategory = async ({ pk_device_category_id } = {}) => {
+  const id = Number(pk_device_category_id);
+  if (!Number.isSafeInteger(id) || id < 1) return { status: 400, message: "Invalid product type ID" };
+
+  return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.SERIALIZABLE }, async (transaction) => {
+    const where = { pk_device_category_id: id, IsDeleted: 0 };
+    const category = await store_device_category.findOne({ where, attributes: ["pk_device_category_id"], transaction });
+    if (!category) return { status: 404, message: "Product type not found" };
+
+    const inUse = await store_device_subcategory.findOne({
+      where: { fk_device_category_id: id, IsDeleted: 0 },
+      attributes: ["pk_device_subcategory_id"],
+      transaction,
+    });
+    if (inUse) return { status: 409, message: "This product type is in use by a product" };
+
+    const now = new Date();
+    await store_device_category.update({ IsDeleted: 1, deleted_date: now, updated_date: now }, { where, transaction });
+    return { status: 200, message: "Product type deleted" };
+  });
 };

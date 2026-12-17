@@ -51,3 +51,13 @@ export const InventoryTransferChildren = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
+
+
+export const DelinkAssignedInventory = async (req, res) => {
+  try {
+    return respond(res, await svc.delinkAssignedInventory(req.body, req.actor));
+  } catch (err) {
+    if (err.status === 409) return ResponseService.conflict(res, err.message);
+    return ResponseService.error(res, err.message);
+  }
+};
