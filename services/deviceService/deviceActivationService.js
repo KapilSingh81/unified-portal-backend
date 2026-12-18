@@ -54,6 +54,10 @@ export const addActivationInfo = async (dto, actor) => {
   const now = new Date();
   const rcDoc = saveUploadedAsset(dto.rc_document_upload, "Profile", "RC", ".jpg");
   const aadharDoc = saveUploadedAsset(dto.aadhar_document_upload, "Profile", "AADHAR", ".jpg");
+  // Fitment photos (optional): device, vehicle and installed-fitment images.
+  const deviceImage = saveUploadedAsset(dto.device_image_upload, "Fitment", "DEVICE", ".jpg");
+  const vehicleImage = saveUploadedAsset(dto.vehicle_image_upload, "Fitment", "VEHICLE", ".jpg");
+  const fitmentImage = saveUploadedAsset(dto.fitment_image_upload, "Fitment", "FITMENT", ".jpg");
 
   if (!existing) {
     const year = now.getFullYear();
@@ -115,6 +119,9 @@ export const addActivationInfo = async (dto, actor) => {
           panic_count: dto.panic_count ?? null,
           Installation_date: dto.Installation_date ? new Date(dto.Installation_date) : null,
           type_tac_no: dto.type_tac_no ?? null,
+          device_image: deviceImage,
+          vehicle_image: vehicleImage,
+          fitment_image: fitmentImage,
           creation_time: now,
           last_update_time: now,
         },
@@ -165,6 +172,9 @@ export const addActivationInfo = async (dto, actor) => {
           panic_count: dto.panic_count ?? fitment.panic_count,
           Installation_date: dto.Installation_date ? new Date(dto.Installation_date) : fitment.Installation_date,
           type_tac_no: dto.type_tac_no ?? fitment.type_tac_no,
+          device_image: deviceImage || fitment.device_image,
+          vehicle_image: vehicleImage || fitment.vehicle_image,
+          fitment_image: fitmentImage || fitment.fitment_image,
           last_update_time: now,
         },
         { transaction }

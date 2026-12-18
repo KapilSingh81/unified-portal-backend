@@ -37,6 +37,7 @@ import inventoryRoutes from "./deviceRoutes/inventoryRoutes.js";
 /* SIM Routes */
 import taisysBulkRoutes from "./simRoutes/taisysBulkRoutes.js";
 import sensoriseRoutes from "./simRoutes/sensoriseRoutes.js";
+import simDashboardRoutes from "./simRoutes/simDashboardRoutes.js";
 
 /* Order Routes (Archive) */
 import orderRequestRoutes from "./orderBillingRoutes/orderRequestRoutes.js";
@@ -84,6 +85,7 @@ portalRouter.use("/Fitment", fitmentRoutes);
 /* SIM Management */
 portalRouter.use("/TaisysBulk", taisysBulkRoutes);
 portalRouter.use("/Sensorise", sensoriseRoutes);
+portalRouter.use("/SimDashboard", simDashboardRoutes);
 
 /* Orders (Archive) */
 portalRouter.use("/Request", orderRequestRoutes);

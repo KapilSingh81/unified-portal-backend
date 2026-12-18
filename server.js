@@ -29,7 +29,8 @@ import Auth from "./middleware/auth.js";
 
 const app = express();
 
-app.use(express.json());
+// Fitment sends up to 5 base64 JPEGs (3 MB each); the 100 KB default rejects them with 413.
+app.use(express.json({ limit: "25mb" }));
 app.use(cors());
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 

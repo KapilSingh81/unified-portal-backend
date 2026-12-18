@@ -28,6 +28,9 @@ export const verifyTaisysBulkRequest = async (req, actor) => {
   const createdBy = req.created_by || actor.userId;
   const children = req.child_request || [];
   if (!children.length) return { status: 400, message: "child_request is required" };
+  if (!["OP", "RN", "RAC", "OPTP"].includes(req.action_name)) {
+    return { status: 400, message: "action_name must be one of OP, RN, RAC, OPTP" };
+  }
 
   const uniqueIccids = [...new Set(children.map((c) => String(c.request_iccid || "").trim()).filter(Boolean))];
   if (!uniqueIccids.length) return { status: 400, message: "No valid ICCIDs provided" };
@@ -247,9 +250,18 @@ export const createTaisysBulkRequest = async (req, actor) => {
   };
 };
 
-export const getTaisysBulkRequestList = async ({ from_date, to_date }, actor) => {
-  const filters = ["deleted = 0", "created_date >= :fromDate", "created_date < DATEADD(DAY, 1, CAST(:toDate AS DATE))"];
-  const replacements = { fromDate: from_date, toDate: to_date };
+export const getTaisysBulkRequestList = async ({ from_date, to_date } = {}, actor) => {
+  const filters = ["deleted = 0"];
+  const replacements = {};
+  // Dates are optional: without them every request is listed.
+  if (from_date) {
+    filters.push("created_date >= CAST(:fromDate AS DATE)");
+    replacements.fromDate = from_date;
+  }
+  if (to_date) {
+    filters.push("created_date < DATEADD(DAY, 1, CAST(:toDate AS DATE))");
+    replacements.toDate = to_date;
+  }
   if (!actor.isSuperAdmin) {
     filters.push("company_id = :companyId");
     replacements.companyId = actor.companyId;

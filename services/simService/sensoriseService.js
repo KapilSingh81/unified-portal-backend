@@ -198,8 +198,9 @@ export const generateCommercialActivation = async (payload, actor) => {
     }
     if (Array.isArray(finalPayload.mkycEntity) && finalPayload.mkycEntity.length) {
       await senso_request_child_mkycEntity.bulkCreate(
-        finalPayload.mkycEntity.map((m) => ({
+        finalPayload.mkycEntity.map(({ iccid, ...m }) => ({
           ...m,
+          mkyc_iccid: m.mkyc_iccid ?? iccid,
           posted_date: now,
           posted_by: actor.userId,
           sim_status: "PENDING",
