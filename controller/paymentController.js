@@ -10,6 +10,7 @@ import { userModel } from "../models/userModel.js";
 import { getSubtreeIds } from "../utils/helper.js";
 import ResponseService from "../utils/httpService.js";
 import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
+import { isFixedSidebarModule } from "./portelMenuContoller.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 
@@ -65,12 +66,13 @@ const Dashboard = async (req, res) => {
         if (!role) return ResponseService.notFound(res, 'Role not found');
         const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
 
-        const modules = await moduleModel.findAll({
+        const allActiveModules = await moduleModel.findAll({
             where: { is_deleted: false, status: true },
             attributes: ['id', 'name', 'url', 'icon'],
             order: [['name', 'ASC']],
             raw: true,
         });
+        const modules = allActiveModules.filter((m) => !isFixedSidebarModule(m));
         const moduleIds = modules.map((m) => m.id);
 
         const allMenus = moduleIds.length
@@ -212,7 +214,7 @@ const DashboardOverview = async (req, res) => {
         const companyId = req.companyId || user.company_id;
 
         // 1. Modules & Menus + Access
-        const [modules, allMenus, plans] = await Promise.all([
+        const [allActiveModules, allMenus, plans] = await Promise.all([
             moduleModel.findAll({
                 where: { is_deleted: false, status: true },
                 attributes: ['id', 'name', 'url', 'icon'],
@@ -237,6 +239,8 @@ const DashboardOverview = async (req, res) => {
             if (!menusByModule.has(m.module_id)) menusByModule.set(m.module_id, []);
             menusByModule.get(m.module_id).push(m);
         }
+
+        const modules = allActiveModules.filter((m) => !isFixedSidebarModule(m));
 
         const plansCountByModule = new Map();
         for (const p of plans) {
