@@ -10,6 +10,8 @@ export const master_vehicle = sequelize.define(
   {
     pk_vehicle_id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
     company_id: { type: DataTypes.UUID, allowNull: false },
+    /* Customer (portal user) the vehicle belongs to. Nullable only for rows created before customer-wise vehicles. */
+    user_id: { type: DataTypes.UUID, allowNull: true },
 
     /* Vehicle details */
     reg_no: { type: DataTypes.STRING(15), allowNull: false },
@@ -50,6 +52,7 @@ export const master_vehicle = sequelize.define(
     tableName: "master_vehicle",
     freezeTableName: true,
     timestamps: false,
+    // IX_master_vehicle_user (user_id) is created by sql/device/add-vehicle-master-customer.sql
     indexes: [{ name: "IX_master_vehicle_company_reg", fields: ["company_id", "reg_no"] }],
   }
 );

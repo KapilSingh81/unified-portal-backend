@@ -15,8 +15,9 @@ router.use(...portalAuth);
  *   schemas:
  *     VehicleMasterInput:
  *       type: object
- *       required: [reg_no, vehicle_class, chassis_no, engine_no, manufacturer_name, model, fuel_type, reg_date, owner_name, rc_expiry_date, insurance_upto]
+ *       required: [user_id, reg_no, vehicle_class, chassis_no, engine_no, manufacturer_name, model, fuel_type, reg_date, owner_name, rc_expiry_date, insurance_upto]
  *       properties:
+ *         user_id: { type: string, format: uuid, description: "Customer the vehicle belongs to" }
  *         reg_no: { type: string, example: UP33BC0660 }
  *         vehicle_class: { type: string, example: Motor Car(LMV) }
  *         chassis_no: { type: string, example: MALA851CLJM815654 }
@@ -45,11 +46,12 @@ router.use(...portalAuth);
  * @swagger
  * /api/VehicleMaster/GetVehicleMasterList:
  *   get:
- *     summary: Get list of vehicles for the logged-in company
+ *     summary: Get list of vehicles of one customer
  *     tags: [Vehicle Master]
  *     security:
  *       - bearerAuth: []
  *     parameters:
+ *       - { in: query, name: user_id, required: true, schema: { type: string, format: uuid } }
  *       - { in: query, name: searchText, schema: { type: string } }
  *       - { in: query, name: pageNumber, schema: { type: integer, default: 1 } }
  *       - { in: query, name: pageSize, schema: { type: integer, default: 500 } }

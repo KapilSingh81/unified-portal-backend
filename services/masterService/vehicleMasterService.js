@@ -1,5 +1,7 @@
 import { Op } from "sequelize";
-import { master_vehicle } from "../../models/index.js";
+import { master_vehicle, userModel } from "../../models/index.js";
+import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { isUuid } from "../../utils/validate.js";
 
 const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "LPG", "ELECTRIC", "PETROL/CNG", "PETROL/LPG", "HYBRID"];
 const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
@@ -94,6 +96,34 @@ const buildRecord = (dto) => {
   return { data };
 };
 
+/** Returns the customer id when it is a live user of the actor's company that the actor may manage, else null. */
+const allowedCustomer = async (actor, userId) => {
+  const id = clean(userId);
+  if (!isUuid(id)) return null;
+  const allowed = await resolveAccessibleUserIds(actor, id);
+  if (!allowed?.length) return null;
+  const user = await userModel.findOne({
+    where: { id: allowed[0], company_id: actor.companyId, is_deleted: false },
+    attributes: ["id"],
+    raw: true,
+  });
+  return user?.id ?? null;
+};
+
+/** Where-clause for one vehicle the actor may see: own company, and for non-admins only their own customers. */
+const scopedWhere = async (actor, pk) => {
+  const where = { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false };
+  if (!actor.isAdmin) where.user_id = { [Op.in]: (await resolveAccessibleUserIds(actor)) ?? [] };
+  return where;
+};
+
+/** A live vehicle of this customer with this registration number (used by Fitment). */
+export const findCustomerVehicle = (companyId, userId, regNo) =>
+  master_vehicle.findOne({
+    where: { company_id: companyId, user_id: userId, reg_no: upperNoSpace(regNo), is_deleted: false },
+    raw: true,
+  });
+
 /** Finds a live duplicate on reg/chassis/engine inside the company, excluding `excludeId`. */
 const findDuplicate = async (companyId, data, excludeId = null) => {
   const where = {
@@ -109,8 +139,10 @@ const findDuplicate = async (companyId, data, excludeId = null) => {
   return "A vehicle with this engine number already exists";
 };
 
-export const getVehicleList = async (actor, { searchText = "", pageNumber = 1, pageSize = 500 } = {}) => {
-  const where = { company_id: actor.companyId, is_deleted: false };
+export const getVehicleList = async (actor, { user_id, searchText = "", pageNumber = 1, pageSize = 500 } = {}) => {
+  const customer = await allowedCustomer(actor, user_id);
+  if (!customer) return { status: 400, message: "Please select Customer first" };
+  const where = { company_id: actor.companyId, user_id: customer, is_deleted: false };
   const q = clean(searchText);
   if (q) {
     where[Op.or] = ["reg_no", "chassis_no", "engine_no", "owner_name", "manufacturer_name", "model"].map((col) => ({
@@ -126,21 +158,20 @@ export const getVehicleList = async (actor, { searchText = "", pageNumber = 1, p
     limit,
     raw: true,
   });
-  return { data: rows, totalCount: count, pageNumber: page, pageSize: limit };
+  return { status: 200, message: "Vehicles fetched successfully", data: { data: rows, totalCount: count, pageNumber: page, pageSize: limit } };
 };
 
 export const getVehicleById = async (actor, id) => {
   const pk = Number(id);
   if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
-  const row = await master_vehicle.findOne({
-    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
-    raw: true,
-  });
+  const row = await master_vehicle.findOne({ where: await scopedWhere(actor, pk), raw: true });
   if (!row) return { status: 404, message: "Vehicle not found" };
   return { status: 200, message: "Vehicle fetched successfully", data: row };
 };
 
 export const addVehicle = async (dto, actor) => {
+  const customer = await allowedCustomer(actor, dto.user_id);
+  if (!customer) return { status: 400, message: "Please select Customer first" };
   const { error, data } = buildRecord(dto);
   if (error) return { status: 400, message: error };
   const dup = await findDuplicate(actor.companyId, data);
@@ -150,6 +181,7 @@ export const addVehicle = async (dto, actor) => {
   const row = await master_vehicle.create({
     ...data,
     company_id: actor.companyId,
+    user_id: customer,
     CreatedBy: actor.userId || null,
     UpdatedBy: actor.userId || null,
     CreatedDate: now,
@@ -162,9 +194,7 @@ export const addVehicle = async (dto, actor) => {
 export const updateVehicle = async (dto, actor) => {
   const pk = Number(dto.pk_vehicle_id);
   if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
-  const existing = await master_vehicle.findOne({
-    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
-  });
+  const existing = await master_vehicle.findOne({ where: await scopedWhere(actor, pk) });
   if (!existing) return { status: 404, message: "Vehicle not found" };
 
   const { error, data } = buildRecord(dto);
@@ -179,9 +209,7 @@ export const updateVehicle = async (dto, actor) => {
 export const deleteVehicle = async ({ pk_vehicle_id }, actor) => {
   const pk = Number(pk_vehicle_id);
   if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
-  const existing = await master_vehicle.findOne({
-    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
-  });
+  const existing = await master_vehicle.findOne({ where: await scopedWhere(actor, pk) });
   if (!existing) return { status: 404, message: "Vehicle not found" };
   await existing.update({ is_deleted: true, UpdatedBy: actor.userId || null, UpdatedDate: new Date() });
   return { status: 200, message: "Vehicle deleted successfully" };

@@ -1,6 +1,6 @@
 import express from "express";
 import Auth from "../middleware/auth.js";
-import { companyDDList, roleDDList, moduleDDList, userDDList, customerDeviceDDLList, parentDDLList } from "../controller/commonController.js";
+import { companyDDList, roleDDList, moduleDDList, userDDList, customerDeviceDDLList, parentDDLList, childDDLList } from "../controller/commonController.js";
 
 const commonRouter = express.Router();
 
@@ -208,5 +208,19 @@ commonRouter.get("/customerDeviceDDLList", Auth, customerDeviceDDLList);
  *         description: Invalid company id
  */
 commonRouter.get("/parentDDLList", Auth, parentDDLList);
+
+/**
+ * @swagger
+ * /api/common/childDDLList:
+ *   get:
+ *     summary: Direct sub-users of the logged-in user (empty if the user has no one under them)
+ *     tags: [Common]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: List of child users (id, name, user_name)
+ */
+commonRouter.get("/childDDLList", Auth, childDDLList);
 
 export default commonRouter;

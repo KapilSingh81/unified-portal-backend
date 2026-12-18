@@ -3,10 +3,10 @@ import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/masterService/vehicleMasterService.js";
 import * as vahan from "../../services/masterService/vahanRcService.js";
 
-/** Lists vehicle master records of the actor's company. */
+/** Lists vehicle master records of one customer (`user_id` query param). */
 export const getVehicleMasterList = async (req, res) => {
   try {
-    return ResponseService.success(res, "Vehicles fetched successfully", await svc.getVehicleList(req.actor, req.query));
+    return respond(res, await svc.getVehicleList(req.actor, req.query));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }
