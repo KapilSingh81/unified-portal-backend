@@ -15,6 +15,7 @@ import deviceSubCategoryMasterRoutes from "./masterRoutes/deviceSubCategoryMaste
 import deviceMakeMasterRoutes from "./masterRoutes/deviceMakeMasterRoutes.js";
 import deviceMakeModelMasterRoutes from "./masterRoutes/deviceMakeModelMasterRoutes.js";
 import simProfileMasterRoutes from "./masterRoutes/simProfileMasterRoutes.js";
+import vehicleMasterRoutes from "./masterRoutes/vehicleMasterRoutes.js";
 
 /* Plan Routes */
 import planCategoryRoutes from "./planRoutes/planCategoryRoutes.js";
@@ -62,6 +63,7 @@ portalRouter.use("/DeviceSubCategory", deviceSubCategoryMasterRoutes);
 portalRouter.use("/DeviceMakeMaster", deviceMakeMasterRoutes);
 portalRouter.use("/DeviceMakeModel", deviceMakeModelMasterRoutes);
 portalRouter.use("/MasterSimProfile", simProfileMasterRoutes);
+portalRouter.use("/VehicleMaster", vehicleMasterRoutes);
 
 /* Plans */
 portalRouter.use("/DevicePlan", planCategoryRoutes);

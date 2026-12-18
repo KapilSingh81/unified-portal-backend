@@ -1,0 +1,188 @@
+import { Op } from "sequelize";
+import { master_vehicle } from "../../models/index.js";
+
+const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "LPG", "ELECTRIC", "PETROL/CNG", "PETROL/LPG", "HYBRID"];
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+
+const clean = (v) => (v === undefined || v === null ? "" : String(v).trim());
+const upperNoSpace = (v) => clean(v).replace(/[\s-]/g, "").toUpperCase();
+const orNull = (v) => clean(v) || null;
+
+/** Normalises yyyy-mm-dd, dd-mm-yyyy or dd-Mon-yyyy (RC API format) to yyyy-mm-dd; returns null if invalid. */
+export const toDateOnly = (val) => {
+  const s = clean(val);
+  if (!s) return null;
+  let y, m, d;
+  let match;
+  if ((match = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) [, y, m, d] = match.map(Number);
+  else if ((match = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/))) [, d, m, y] = match.map(Number);
+  else if ((match = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/))) {
+    d = Number(match[1]);
+    m = MONTHS[match[2].toUpperCase()];
+    y = Number(match[3]);
+  } else return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (!m || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+};
+
+/** Builds a clean record from the request body and validates it. Returns `{ error }` or `{ data }`. */
+const buildRecord = (dto) => {
+  const data = {
+    reg_no: upperNoSpace(dto.reg_no),
+    vehicle_class: clean(dto.vehicle_class),
+    chassis_no: upperNoSpace(dto.chassis_no),
+    engine_no: upperNoSpace(dto.engine_no),
+    manufacturer_name: clean(dto.manufacturer_name),
+    model: clean(dto.model),
+    fuel_type: clean(dto.fuel_type).toUpperCase(),
+    vehicle_colour: orNull(dto.vehicle_colour),
+    reg_date: toDateOnly(dto.reg_date),
+    is_commercial: dto.is_commercial === true || dto.is_commercial === "true" || dto.is_commercial === 1,
+
+    owner_name: clean(dto.owner_name),
+    owner_father_name: orNull(dto.owner_father_name),
+    owner_mobile: orNull(dto.owner_mobile),
+    owner_address: orNull(dto.owner_address),
+
+    rc_expiry_date: toDateOnly(dto.rc_expiry_date),
+    tax_upto: toDateOnly(dto.tax_upto),
+    insurance_company: orNull(dto.insurance_company),
+    insurance_policy_no: orNull(dto.insurance_policy_no),
+    insurance_upto: toDateOnly(dto.insurance_upto),
+    pucc_upto: toDateOnly(dto.pucc_upto),
+    fitness_upto: toDateOnly(dto.fitness_upto),
+    permit_upto: toDateOnly(dto.permit_upto),
+  };
+  data.rto_code = data.reg_no.match(/^[A-Z]{2}\d{1,2}/)?.[0] ?? null;
+
+  const required = {
+    reg_no: "Registration number",
+    vehicle_class: "Vehicle class",
+    chassis_no: "Chassis number",
+    engine_no: "Engine number",
+    manufacturer_name: "Manufacturer",
+    model: "Model",
+    fuel_type: "Fuel type",
+    reg_date: "Registration date",
+    owner_name: "Owner name",
+    rc_expiry_date: "RC expiry date",
+    insurance_upto: "Insurance valid upto",
+  };
+  if (data.is_commercial) {
+    required.fitness_upto = "Fitness valid upto";
+    required.permit_upto = "Permit valid upto";
+  }
+  const missing = Object.entries(required).filter(([k]) => !data[k]).map(([, label]) => label);
+  if (missing.length) return { error: `Required (or invalid): ${missing.join(", ")}` };
+
+  // Indian plates (AB12CD1234) and BH-series (22BH1234AB)
+  if (!/^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}$/.test(data.reg_no) && !/^\d{2}BH\d{4}[A-Z]{1,2}$/.test(data.reg_no)) {
+    return { error: "Invalid registration number format" };
+  }
+  if (!/^[A-Z0-9]{5,30}$/.test(data.chassis_no)) return { error: "Invalid chassis number" };
+  if (!/^[A-Z0-9]{5,30}$/.test(data.engine_no)) return { error: "Invalid engine number" };
+  if (!FUEL_TYPES.includes(data.fuel_type)) return { error: `Fuel type must be one of: ${FUEL_TYPES.join(", ")}` };
+  if (data.owner_mobile && !/^[6-9]\d{9}$/.test(data.owner_mobile)) return { error: "Invalid owner mobile number" };
+
+  const today = new Date().toISOString().slice(0, 10);
+  if (data.reg_date > today) return { error: "Registration date cannot be in the future" };
+  if (data.rc_expiry_date < data.reg_date) return { error: "RC expiry date must be after registration date" };
+
+  // Permits only apply to commercial vehicles
+  if (!data.is_commercial) data.permit_upto = null;
+  return { data };
+};
+
+/** Finds a live duplicate on reg/chassis/engine inside the company, excluding `excludeId`. */
+const findDuplicate = async (companyId, data, excludeId = null) => {
+  const where = {
+    company_id: companyId,
+    is_deleted: false,
+    [Op.or]: [{ reg_no: data.reg_no }, { chassis_no: data.chassis_no }, { engine_no: data.engine_no }],
+  };
+  if (excludeId) where.pk_vehicle_id = { [Op.ne]: excludeId };
+  const dup = await master_vehicle.findOne({ where, raw: true });
+  if (!dup) return null;
+  if (dup.reg_no === data.reg_no) return "A vehicle with this registration number already exists";
+  if (dup.chassis_no === data.chassis_no) return "A vehicle with this chassis number already exists";
+  return "A vehicle with this engine number already exists";
+};
+
+export const getVehicleList = async (actor, { searchText = "", pageNumber = 1, pageSize = 500 } = {}) => {
+  const where = { company_id: actor.companyId, is_deleted: false };
+  const q = clean(searchText);
+  if (q) {
+    where[Op.or] = ["reg_no", "chassis_no", "engine_no", "owner_name", "manufacturer_name", "model"].map((col) => ({
+      [col]: { [Op.like]: `%${q}%` },
+    }));
+  }
+  const page = Math.max(1, Number(pageNumber) || 1);
+  const limit = Math.max(1, Math.min(1000, Number(pageSize) || 500));
+  const { count, rows } = await master_vehicle.findAndCountAll({
+    where,
+    order: [["CreatedDate", "DESC"]],
+    offset: (page - 1) * limit,
+    limit,
+    raw: true,
+  });
+  return { data: rows, totalCount: count, pageNumber: page, pageSize: limit };
+};
+
+export const getVehicleById = async (actor, id) => {
+  const pk = Number(id);
+  if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
+  const row = await master_vehicle.findOne({
+    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
+    raw: true,
+  });
+  if (!row) return { status: 404, message: "Vehicle not found" };
+  return { status: 200, message: "Vehicle fetched successfully", data: row };
+};
+
+export const addVehicle = async (dto, actor) => {
+  const { error, data } = buildRecord(dto);
+  if (error) return { status: 400, message: error };
+  const dup = await findDuplicate(actor.companyId, data);
+  if (dup) return { status: 409, message: dup };
+
+  const now = new Date();
+  const row = await master_vehicle.create({
+    ...data,
+    company_id: actor.companyId,
+    CreatedBy: actor.userId || null,
+    UpdatedBy: actor.userId || null,
+    CreatedDate: now,
+    UpdatedDate: now,
+    is_deleted: false,
+  });
+  return { status: 201, message: "Vehicle added successfully", data: row };
+};
+
+export const updateVehicle = async (dto, actor) => {
+  const pk = Number(dto.pk_vehicle_id);
+  if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
+  const existing = await master_vehicle.findOne({
+    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
+  });
+  if (!existing) return { status: 404, message: "Vehicle not found" };
+
+  const { error, data } = buildRecord(dto);
+  if (error) return { status: 400, message: error };
+  const dup = await findDuplicate(actor.companyId, data, pk);
+  if (dup) return { status: 409, message: dup };
+
+  await existing.update({ ...data, UpdatedBy: actor.userId || null, UpdatedDate: new Date() });
+  return { status: 200, message: "Vehicle updated successfully", data: existing };
+};
+
+export const deleteVehicle = async ({ pk_vehicle_id }, actor) => {
+  const pk = Number(pk_vehicle_id);
+  if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
+  const existing = await master_vehicle.findOne({
+    where: { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false },
+  });
+  if (!existing) return { status: 404, message: "Vehicle not found" };
+  await existing.update({ is_deleted: true, UpdatedBy: actor.userId || null, UpdatedDate: new Date() });
+  return { status: 200, message: "Vehicle deleted successfully" };
+};
