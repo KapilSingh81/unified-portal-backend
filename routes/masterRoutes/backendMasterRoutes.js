@@ -1,3 +1,4 @@
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { Router } from "express";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/backendMasterController.js";
@@ -89,7 +90,7 @@ router.post("/AddBackend", ctrl.AddBackend);
  *       409:
  *         description: Backend already exists
  */
-router.post("/UpdateBackend", ctrl.UpdateBackend);
+router.post("/UpdateBackend", requireMenuPermission(["/portal/inventory/backends"], "can_edit", "Inventory Section"), ctrl.UpdateBackend);
 
 /**
  * @swagger
@@ -118,6 +119,6 @@ router.post("/UpdateBackend", ctrl.UpdateBackend);
  *       404:
  *         description: Backend not found
  */
-router.post("/DeleteBackendData", ctrl.DeleteBackendData);
+router.post("/DeleteBackendData", requireMenuPermission(["/portal/inventory/backends"], "can_delete", "Inventory Section"), ctrl.DeleteBackendData);
 
 export default router;

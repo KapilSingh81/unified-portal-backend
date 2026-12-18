@@ -1,3 +1,4 @@
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { Router } from "express";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/deviceMakeModelMasterController.js";
@@ -111,7 +112,7 @@ router.post("/AddDeviceMakeModelMaster", ctrl.AddDeviceMakeModelMaster);
  *       404:
  *         description: Device model not found
  */
-router.post("/UpdateDeviceMakeModelMaster", ctrl.UpdateDeviceMakeModelMaster);
+router.post("/UpdateDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceMakeModelMaster);
 
 /**
  * @swagger
@@ -138,6 +139,6 @@ router.post("/UpdateDeviceMakeModelMaster", ctrl.UpdateDeviceMakeModelMaster);
  *       404:
  *         description: Device model not found
  */
-router.post("/DeleteDeviceMakeModelMaster", ctrl.DeleteDeviceMakeModelMaster);
+router.post("/DeleteDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_delete", "Inventory Section"), ctrl.DeleteDeviceMakeModelMaster);
 
 export default router;

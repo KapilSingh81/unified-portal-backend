@@ -13,9 +13,12 @@ const FIXED_SIDEBAR_MODULE_ID = (process.env.SYSTEM_SETUP_MODULE_ID || 'a0b3158b
 export const isFixedSidebarModule = (mod) =>
     Boolean(mod && (String(mod.id).toLowerCase() === FIXED_SIDEBAR_MODULE_ID || mod.url === '/'));
 
-const buildModuleMenuTree = (menus, effective, grantFullAccess) => {
+const buildModuleMenuTree = (menus, effective, grantFullAccess, requireExplicitEditAndDelete = false) => {
     const flagsOf = (menuId) =>
-        Object.fromEntries(FLAGS.map((f) => [f, grantFullAccess ? true : (effective.get(menuId)?.[f] ?? false)]));
+        Object.fromEntries(FLAGS.map((flag) => {
+            const requiresPermission = requireExplicitEditAndDelete && ['can_edit', 'can_delete'].includes(flag);
+            return [flag, (grantFullAccess && !requiresPermission) || effective.get(menuId)?.[flag] === true];
+        }));
 
     // visible menus + their parents
     const menuById = new Map(menus.map((m) => [m.id, m]));
@@ -206,7 +209,8 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
     const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
 
-    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess);
+    const requireExplicitEditAndDelete = !isAdmin && ['Inventory Section', 'Fitment Section'].includes(modules[0].name);
+    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess, requireExplicitEditAndDelete);
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
 

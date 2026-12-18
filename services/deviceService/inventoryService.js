@@ -39,6 +39,7 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
     { replacements, type: QueryTypes.SELECT }
   );
 
+  const delinkScope = actor.isAdmin ? "" : " AND d.assigned_by_user_id IN (:userIds) AND d.user_id IN (:userIds)";
   const rowFilters = [...filters];
   if (dto.ReportTypeId === INVENTORY_REPORT.ALLOCATED) rowFilters.push("d.assigned_by_user_id IS NOT NULL");
   if (dto.ReportTypeId === INVENTORY_REPORT.UNALLOCATED) rowFilters.push("d.assigned_by_user_id IS NULL");
@@ -61,6 +62,7 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
 
   const rows = await sequelize.query(
     `SELECT d.*, CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
+            CAST(CASE WHEN d.assigned_by_user_id IS NOT NULL ${delinkScope} THEN 1 ELSE 0 END AS bit) AS can_delink,
             u.device_sno, u.activation_string, assignment.assigned_datetime AS assigned_at,
             s.first_sim, s.first_tsp, s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code,
             si.integrator_name, c.name AS CompanyName,
@@ -197,7 +199,7 @@ export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
     });
 
     if (devices.length !== ids.length) {
-      return { status: 409, message: "One or more devices are unavailable for delink. Refresh the list and try again." };
+      return { status: 409, message: "A selected device is no longer assigned or is outside your delink scope. Refresh the list and try again." };
     }
 
     const now = new Date();
