@@ -32,6 +32,10 @@ export const menuModel = sequelize.define("menu_master", {
         allowNull: false,
         defaultValue: false,
     },
+    display_order: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+    },
     icon : {
         type : DataTypes.STRING(100),
         allowNull : true
