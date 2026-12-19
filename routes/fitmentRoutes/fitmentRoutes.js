@@ -16,4 +16,6 @@ router.post("/UpdateSim", requireFitment("can_edit"), controller.changeFitment("
 router.post("/UpdateStatus", requireFitment("can_edit"), controller.changeFitment("status"));
 router.post("/UploadCertificate", requireFitment("can_edit"), controller.changeFitment("certificate"));
 router.post("/Delete", requireFitment("can_delete"), controller.changeFitment("delete"));
+router.post("/Activate", requireFitment("can_edit"), controller.changeFitment("activate"));
+router.post("/Recharge", requireFitment("can_edit"), controller.changeFitment("recharge"));
 export default router;

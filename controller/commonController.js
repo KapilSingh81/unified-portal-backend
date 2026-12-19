@@ -60,6 +60,12 @@ export const moduleDDList = async (req, res) => {
 };
 
 
+const isAdminRole = async (roleId) => {
+    if (!roleId) return false;
+    const role = await roleModel.findOne({ where: { id: roleId, is_deleted: false }, attributes: ['name'], raw: true });
+    return ADMIN_ROLES.includes((role?.name || '').trim().toLowerCase());
+};
+
 export const userDDList = async (req, res) => {
     try {
         const { company_id } = req.params;
@@ -71,14 +77,23 @@ export const userDDList = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Access denied', errors: 403 });
         }
 
+        // Admin / Super Admin: all users of the company. Everyone else: only their direct child users.
+        // Empty list => the logged-in user has no children; the UI hides the dropdown and sends the login id.
+        const where = { company_id, is_deleted: false, status: true };
+        if (!(await isAdminRole(req.roleId))) where.parentId = req.userId;
+
         const users = await userModel.findAll({
-            where: { company_id, is_deleted: false, status: true },
-            attributes: ['id', 'user_name', 'role_id'],
+            where,
+            attributes: ['id', 'user_name', 'role_id', 'first_name', 'last_name'],
             order: [['user_name', 'ASC']],
             raw: true,
         });
 
-        return ResponseService.success(res, 'Success', users);
+        const data = users.map(({ first_name, last_name, ...u }) => ({
+            ...u,
+            name: [first_name, last_name].filter(Boolean).join(' ') || u.user_name,
+        }));
+        return ResponseService.success(res, 'Success', data);
     } catch (error) {
         const dbMessages = error.original?.errors?.map((e) => e.message);
         console.error('userDDList error:', dbMessages ?? error.message);

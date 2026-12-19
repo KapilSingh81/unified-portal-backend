@@ -233,7 +233,11 @@ export const activationRequestList = async (dto = {}, actor, { exportAll = false
             sim.first_sim, sim.first_tsp, sim.card_status, sim.valid_till_date,
             u.device_sno, u.activation_string,
             c.name AS CompanyName, CONCAT(um.first_name, ' ', ISNULL(um.last_name, '')) AS OwnerName,
-            b.BackendName
+            b.BackendName,
+            CONVERT(varchar(10), val.next_recharge_date, 23) AS validity_till,
+            CONVERT(varchar(10), val.customer_recharge_date, 23) AS last_recharge_date,
+            DATEDIFF(day, CAST(GETDATE() AS date), val.next_recharge_date) AS validity_days,
+            val.current_point_type
      FROM device_activation_request ar
      INNER JOIN portal_device_master d ON ar.fk_device_id = d.device_id
      INNER JOIN RTO_Master r ON ar.fk_rto_id = r.RTOId
@@ -246,6 +250,12 @@ export const activationRequestList = async (dto = {}, actor, { exportAll = false
      LEFT JOIN company_master c ON ar.company_id = c.id
      LEFT JOIN user_master um ON d.user_id = um.id
      LEFT JOIN Backend_Master b ON d.fk_backend_id = b.BackendId
+     OUTER APPLY (
+       SELECT TOP 1 v.next_recharge_date, v.customer_recharge_date, v.current_point_type
+       FROM customer_device_validity v
+       WHERE v.fk_device_id = d.device_id
+       ORDER BY v.id DESC
+     ) val
      WHERE ${whereSql}
      ORDER BY ar.id DESC
      ${exportAll ? "" : "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"}`,
