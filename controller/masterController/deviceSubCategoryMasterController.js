@@ -28,3 +28,11 @@ export const UpdateDeviceSubCategoryData = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
+
+export const DeleteDeviceSubCategoryData = async (req, res) => {
+  try {
+    return respond(res, await svc.deleteDeviceSubCategory(req.body ?? {}));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};

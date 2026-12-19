@@ -11,6 +11,8 @@ export const Master_GST = sequelize.define(
     SGST: { type: DataTypes.DECIMAL(18, 2), allowNull: false },
     IGST: { type: DataTypes.DECIMAL(18, 2), allowNull: false },
     EFF_DATE: { type: DataTypes.DATE, allowNull: false },
+    IsDeleted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    deleted_date: { type: DataTypes.DATE, allowNull: true },
   },
   { tableName: "Master_GST", freezeTableName: true, timestamps: false }
 );

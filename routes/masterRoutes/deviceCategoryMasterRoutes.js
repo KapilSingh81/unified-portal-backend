@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/deviceCategoryMasterController.js";
 
@@ -89,6 +90,10 @@ router.post("/AddDeviceCategoryData", ctrl.AddDeviceCategoryData);
  *       409:
  *         description: Device category already exists
  */
-router.post("/UpdateDeviceCategoryData", ctrl.UpdateDeviceCategoryData);
+router.post("/UpdateDeviceCategoryData", requireMenuPermission(["/portal/inventory/product-types"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceCategoryData);
+
+router.post("/DeleteDeviceCategoryData",
+  requireMenuPermission(["/portal/inventory/product-types"], "can_delete", "Inventory Section"),
+  ctrl.DeleteDeviceCategoryData);
 
 export default router;

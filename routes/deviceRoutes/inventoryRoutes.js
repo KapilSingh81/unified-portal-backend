@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { checkMenuAccess, portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/deviceController/inventoryController.js";
 
@@ -166,5 +167,41 @@ router.get("/TransferChildren", checkMenuAccess("Inventory", "can_edit"), ctrl.I
  *         description: Internal server error
  */
 router.post("/TransferAvailableInventory", checkMenuAccess("Inventory", "can_edit"), ctrl.TransferAvailableInventory);
+
+/**
+ * @swagger
+ * /api/Inventory/DelinkAssignedInventory:
+ *   post:
+ *     summary: Return assigned devices to the assigning owner's Available inventory
+ *     tags: [Inventory]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [deviceIds]
+ *             properties:
+ *               deviceIds:
+ *                 type: array
+ *                 minItems: 1
+ *                 maxItems: 100
+ *                 items:
+ *                   type: integer
+ *     responses:
+ *       200:
+ *         description: Selected devices moved to Available
+ *       400:
+ *         description: Invalid device selection
+ *       403:
+ *         description: Inventory edit permission required
+ *       409:
+ *         description: A device is outside scope or its assignment changed
+ */
+router.post("/DelinkAssignedInventory",
+  requireMenuPermission(["/portal/inventory/stock"], "can_edit", "Inventory Section"),
+  ctrl.DelinkAssignedInventory);
 
 export default router;

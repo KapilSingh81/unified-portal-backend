@@ -41,6 +41,26 @@ export const AddStockDevice = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
+export const UpdateStockDevice = async (req, res) => {
+  try {
+    const options = parseDeviceUploadOptions(req.body);
+    if (!options || !(await svc.validateDeviceUploadOptions(options))) {
+      return ResponseService.badRequest(res, "Select a valid product, device make, model, SIM type and backend");
+    }
+    return respond(res, await svc.changeStockDevice(req.body, req.actor, options));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
+export const DeleteStockDevice = async (req, res) => {
+  try {
+    return respond(res, await svc.changeStockDevice(req.body, req.actor));
+  } catch (err) {
+    return ResponseService.error(res, err.message);
+  }
+};
+
 /** Validates a device inventory Excel upload before import. */
 export const VerifyUploadDeviceData = async (req, res) => {
   try {

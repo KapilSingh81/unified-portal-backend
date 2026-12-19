@@ -3,6 +3,7 @@ import { sequelize } from "../../config/db.config.js";
 import {
   portal_device_master,
   cust_device_master,
+  device_activation_request,
   sim_master,
   master_plan_category,
 } from "../../models/index.js";
@@ -23,23 +24,78 @@ export async function validateDeviceUploadOptions(options) {
        CROSS JOIN Backend_Master backend
       WHERE model.pk_device_model_id = :fk_device_model_id AND model.is_deleted = 0
         AND make.pk_device_make_id = :fk_device_make_id AND make.is_deleted = 0
-        AND product.pk_device_subcategory_id = :fk_device_type_id
+        AND product.pk_device_subcategory_id = :fk_device_type_id AND product.IsDeleted = 0
         AND sim.integrator_code = :fk_sim_type_id AND backend.BackendId = :fk_backend_id`,
     { replacements: options, type: QueryTypes.SELECT }
   );
   return !!match;
 }
 
+function stockIdentifiers(input) {
+  const { uid, imei, iccid } = input ?? {};
+  if (![uid, imei, iccid].every((value) => typeof value === "string")) return null;
+  const fields = { uid: uid.trim(), imei: imei.trim(), iccid: iccid.trim() };
+  return /^(?:[a-z0-9]{13}|[a-z0-9]{15})$/i.test(fields.uid) &&
+    /^\d{15}$/.test(fields.imei) && /^[a-z0-9]{19,20}$/i.test(fields.iccid) ? fields : null;
+}
+
 export async function addStockDevice(input, options, actor) {
-  const { uid, imei, iccid } = input;
-  if (![uid, imei, iccid].every((value) => typeof value === "string")) {
-    return { status: 400, message: "UID, IMEI and ICCID are required" };
-  }
-  if (!/^(?:[a-z0-9]{13}|[a-z0-9]{15})$/i.test(uid.trim()) ||
-      !/^\d{15}$/.test(imei.trim()) || !/^[a-z0-9]{19,20}$/i.test(iccid.trim())) {
-    return { status: 400, message: "Check UID, IMEI and ICCID format" };
-  }
-  return addDevice({ uid, imei, iccid, ...options }, actor, { newStock: true });
+  const fields = stockIdentifiers(input);
+  if (!fields) return { status: 400, message: "Check UID, IMEI and ICCID format" };
+  return addDevice({ ...fields, ...options }, actor, { newStock: true });
+}
+
+export async function changeStockDevice(input, actor, options = null) {
+  const deviceId = input?.device_id;
+  if (!Number.isSafeInteger(deviceId) || deviceId < 1) return { status: 400, message: "Invalid device ID" };
+
+  const fields = options ? stockIdentifiers(input) : null;
+  if (options && !fields) return { status: 400, message: "Check UID, IMEI and ICCID format" };
+
+  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(actor);
+  const scope = {
+    device_id: deviceId, is_active: true, is_deleted: false, assigned_by_user_id: null,
+    ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
+    ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
+  };
+
+  return sequelize.transaction(async (transaction) => {
+    const device = await portal_device_master.findOne({ where: scope, raw: true, transaction });
+    const unavailable = { status: 409, message: "Only available devices in your inventory can be edited or deleted" };
+    if (!device) return unavailable;
+
+    const linked = await device_activation_request.count({ where: { fk_device_id: deviceId }, transaction });
+    if (linked) return { status: 409, message: "This device is linked to a fitment record" };
+
+    if (fields) {
+      const duplicate = await portal_device_master.findOne({
+        where: { device_id: { [Op.ne]: deviceId }, [Op.or]: Object.entries(fields).map(([key, value]) => ({ [key]: value })) },
+        attributes: ["device_id"], raw: true, transaction,
+      });
+      if (duplicate) return { status: 409, message: "UID, IMEI or ICCID already belongs to another device" };
+    }
+
+    const now = new Date();
+    const changes = fields
+      ? { ...fields, ...options, updated_by: actor.userId, updated_date: now }
+      : { is_deleted: true, is_active: false, deleted_by: actor.userId, updated_date: now };
+    const [updated] = await portal_device_master.update(changes, {
+      where: { ...scope, user_id: device.user_id, updated_date: device.updated_date }, transaction,
+    });
+    if (updated !== 1) return unavailable;
+
+    if (fields) {
+      await sim_master.update({
+        iccid: fields.iccid, fk_integrator_code: options.fk_sim_type_id, fk_backend_id: options.fk_backend_id, last_updated_date: now,
+      }, { where: { fk_product_id: deviceId, iccid: device.iccid }, transaction });
+      return { status: 200, message: "Device updated" };
+    }
+
+    await cust_device_master.update({ is_active: false, deleted_by: actor.userId, deleted_date: now }, {
+      where: { fk_device_id: deviceId, is_active: true }, transaction,
+    });
+    return { status: 200, message: "Device deleted" };
+  });
 }
 /** Computes human-readable SIM validity duration string. */
 export const computeSimDuration = (activatedDate, validTillDate) => {

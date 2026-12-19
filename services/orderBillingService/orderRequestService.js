@@ -209,7 +209,7 @@ export const getInterIntraStatusById = async ({ created_by, ShipingId, fk_gst_id
   const [profile, shipping, gst] = await Promise.all([
     user_profile.findOne({ where: { user_id: targetUserId }, raw: true }),
     Shipping_Address.findByPk(Number(ShipingId), { raw: true }),
-    fk_gst_id ? Master_GST.findByPk(Number(fk_gst_id), { raw: true }) : Master_GST.findOne({ raw: true }),
+    fk_gst_id ? Master_GST.findByPk(Number(fk_gst_id), { raw: true }) : Master_GST.findOne({ where: { IsDeleted: false }, raw: true }),
   ]);
   if (!shipping || !gst) return { status: 404, message: "Shipping address or GST not found" };
 

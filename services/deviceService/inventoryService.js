@@ -1,7 +1,7 @@
 import { Op, QueryTypes } from "sequelize";
 import { isUuid } from "../../utils/validate.js";
 import { sequelize } from "../../config/db.config.js";
-import { portal_device_master, userModel } from "../../models/index.js";
+import { cust_device_master, portal_device_master, userModel } from "../../models/index.js";
 import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { linkDeviceWithCustomer } from "../../utils/portalHelpers.js";
 import { INVENTORY_REPORT } from "../../models/device/inventoryDashboardDto.js";
@@ -39,6 +39,7 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
     { replacements, type: QueryTypes.SELECT }
   );
 
+  const delinkScope = actor.isAdmin ? "" : " AND d.assigned_by_user_id IN (:userIds) AND d.user_id IN (:userIds)";
   const rowFilters = [...filters];
   if (dto.ReportTypeId === INVENTORY_REPORT.ALLOCATED) rowFilters.push("d.assigned_by_user_id IS NOT NULL");
   if (dto.ReportTypeId === INVENTORY_REPORT.UNALLOCATED) rowFilters.push("d.assigned_by_user_id IS NULL");
@@ -61,6 +62,7 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
 
   const rows = await sequelize.query(
     `SELECT d.*, CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
+            CAST(CASE WHEN d.assigned_by_user_id IS NOT NULL ${delinkScope} THEN 1 ELSE 0 END AS bit) AS can_delink,
             u.device_sno, u.activation_string, assignment.assigned_datetime AS assigned_at,
             s.first_sim, s.first_tsp, s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code,
             si.integrator_name, c.name AS CompanyName,
@@ -167,5 +169,77 @@ export async function transferAvailableInventory({ deviceIds, toUserId } = {}, a
       await linkDeviceWithCustomer(device.device_id, device.user_id, toUserId, device.company_id, actor.userId, transaction);
     }
     return { status: 200, message: "Inventory transferred successfully" };
+  });
+}
+
+
+export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
+  if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 100 ||
+      !deviceIds.every((id) => Number.isSafeInteger(id) && id > 0)) {
+    return { status: 400, message: "Select up to 100 assigned devices" };
+  }
+
+  const ids = [...new Set(deviceIds)].sort((a, b) => a - b);
+  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(actor);
+
+  return sequelize.transaction(async (transaction) => {
+    const devices = await portal_device_master.findAll({
+      attributes: ["device_id", "company_id", "user_id", "assigned_by_user_id"],
+      where: {
+        device_id: { [Op.in]: ids },
+        is_active: true,
+        is_deleted: false,
+        ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
+        assigned_by_user_id: allowed ? { [Op.in]: allowed } : { [Op.ne]: null },
+        ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
+      },
+      order: [["device_id", "ASC"]],
+      raw: true,
+      transaction,
+    });
+
+    if (devices.length !== ids.length) {
+      return { status: 409, message: "A selected device is no longer assigned or is outside your delink scope. Refresh the list and try again." };
+    }
+
+    const now = new Date();
+    for (const device of devices) {
+      const [updated] = await portal_device_master.update({
+        user_id: device.assigned_by_user_id,
+        assigned_by_user_id: null,
+        updated_by: actor.userId,
+        updated_date: now,
+      }, {
+        where: {
+          device_id: device.device_id,
+          company_id: device.company_id,
+          user_id: device.user_id,
+          assigned_by_user_id: device.assigned_by_user_id,
+          is_active: true,
+          is_deleted: false,
+        },
+        transaction,
+      });
+
+      if (updated !== 1) {
+        const error = new Error("A selected device changed. Refresh the list and try again.");
+        error.status = 409;
+        throw error;
+      }
+
+      await cust_device_master.update({
+        is_active: false, deleted_by: actor.userId, deleted_date: now,
+      }, {
+        where: {
+          fk_device_id: device.device_id,
+          fk_assigned_by_user_id: device.assigned_by_user_id,
+          fk_assigned_to_user_id: device.user_id,
+          is_active: true,
+        },
+        transaction,
+      });
+    }
+
+    return { status: 200, message: "Selected devices moved to Available", data: { count: devices.length } };
   });
 }

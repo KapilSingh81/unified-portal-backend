@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/deviceSubCategoryMasterController.js";
 
@@ -126,6 +127,10 @@ router.post("/AddDeviceSubCategoryData", ctrl.AddDeviceSubCategoryData);
  *       409:
  *         description: Device subcategory already exists
  */
-router.post("/UpdateDeviceSubCategoryData", ctrl.UpdateDeviceSubCategoryData);
+router.post("/UpdateDeviceSubCategoryData", requireMenuPermission(["/portal/inventory/products"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceSubCategoryData);
+
+router.post("/DeleteDeviceSubCategoryData",
+  requireMenuPermission(["/portal/inventory/products"], "can_delete", "Inventory Section"),
+  ctrl.DeleteDeviceSubCategoryData);
 
 export default router;

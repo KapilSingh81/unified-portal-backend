@@ -80,6 +80,6 @@ router.post("/AddCityData", requireMenuPermission(["/portal/fitment/cities", "/p
  *       409:
  *         description: City already exists
  */
-router.post("/UpdateCityData", requireMenuPermission(["/portal/fitment/cities", "/portal/master/location-master"], "can_edit"), ctrl.UpdateCityData);
+router.post("/UpdateCityData", requireMenuPermission(["/portal/fitment/cities"], "can_edit", "Fitment Section"), ctrl.UpdateCityData);
 
 export default router;

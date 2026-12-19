@@ -1,5 +1,3 @@
-import { QueryTypes } from "sequelize";
-import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
@@ -13,9 +11,15 @@ const FIXED_SIDEBAR_MODULE_ID = (process.env.SYSTEM_SETUP_MODULE_ID || 'a0b3158b
 export const isFixedSidebarModule = (mod) =>
     Boolean(mod && (String(mod.id).toLowerCase() === FIXED_SIDEBAR_MODULE_ID || mod.url === '/'));
 
-const buildModuleMenuTree = (menus, effective, grantFullAccess) => {
+const byDisplayOrder = (a, b) =>
+    (a.display_order ?? Number.MAX_SAFE_INTEGER) - (b.display_order ?? Number.MAX_SAFE_INTEGER);
+
+const buildModuleMenuTree = (menus, effective, grantFullAccess, requireExplicitEditAndDelete = false) => {
     const flagsOf = (menuId) =>
-        Object.fromEntries(FLAGS.map((f) => [f, grantFullAccess ? true : (effective.get(menuId)?.[f] ?? false)]));
+        Object.fromEntries(FLAGS.map((flag) => {
+            const requiresPermission = requireExplicitEditAndDelete && ['can_edit', 'can_delete'].includes(flag);
+            return [flag, (grantFullAccess && !requiresPermission) || effective.get(menuId)?.[flag] === true];
+        }));
 
     // visible menus + their parents
     const menuById = new Map(menus.map((m) => [m.id, m]));
@@ -99,7 +103,7 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         const activeModules = await moduleModel.findAll({
             where: { is_deleted: false, status: true },
             attributes: ['id', 'name', 'url', 'icon'],
-            order: [['name', 'ASC']],
+            order: [['name', 'ASC'], ['id', 'ASC']],
             raw: true,
         });
         const sidebarModules = activeModules.filter(isFixedSidebarModule);
@@ -108,10 +112,11 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
             const sidebarModuleIds = sidebarModules.map((m) => m.id);
             const allSidebarMenus = await menuModel.findAll({
                 where: { module_id: sidebarModuleIds, is_deleted: false, status: true },
-                attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id'],
-                order: [['name', 'ASC']],
+                attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id', 'display_order'],
+                order: [['name', 'ASC'], ['id', 'ASC']],
                 raw: true,
             });
+            allSidebarMenus.sort(byDisplayOrder);
             const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
             const menusByModule = new Map();
             for (const menu of allSidebarMenus) {
@@ -174,7 +179,7 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const menus = moduleIds.length
         ? await menuModel.findAll({
             where: { is_deleted: false, status: true, module_id: moduleIds },
-            attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id'],
+            attributes: ['id', 'name', 'url', 'icon', 'module_id', 'parent_menu_id', 'display_order'],
             order: [['name', 'ASC']],
             raw: true,
         })
@@ -188,25 +193,13 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         menus.sort((a, b) => (order.get(a.name) ?? order.size) - (order.get(b.name) ?? order.size));
     }
 
-    if (modules[0].name === 'Fitment Section') {
-        const [schema] = await sequelize.query(
-            "SELECT COL_LENGTH('dbo.menu_master', 'display_order') AS column_length",
-            { type: QueryTypes.SELECT }
-        );
-        if (schema.column_length) {
-            const positions = await sequelize.query(
-                "SELECT id, display_order FROM dbo.menu_master WHERE module_id = :moduleId AND display_order IS NOT NULL",
-                { replacements: { moduleId }, type: QueryTypes.SELECT }
-            );
-            const order = new Map(positions.map(({ id, display_order }) => [id, display_order]));
-            menus.sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER));
-        }
-    }
+    menus.sort(byDisplayOrder);
     const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
     const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
 
-    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess);
+    const requireExplicitEditAndDelete = !isAdmin && ['Inventory Section', 'Fitment Section'].includes(modules[0].name);
+    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess, requireExplicitEditAndDelete);
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
 

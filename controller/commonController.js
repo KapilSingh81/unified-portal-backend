@@ -6,7 +6,8 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
-import { parseDateTime } from "../utils/helper.js";
+import { parseDateTime, getSubtreeIds } from "../utils/helper.js";
+import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
 export const companyDDList = async (req, res) => {
@@ -88,20 +89,30 @@ export const userDDList = async (req, res) => {
 export const customerDeviceDDLList = async (req, res) => {
     try {
         const { userId, roleId } = req;
-        const isAdmin = await roleModel.findOne({
+        const role = await roleModel.findOne({
             where: { id: roleId, is_deleted: false },
             attributes: ['name'],
             raw: true,
-        })
+        });
+        const isAdmin = ADMIN_ROLES.includes((role?.name || '').trim().toLowerCase());
+        const requestedUserId = req.query.user_id;
+
         let targetUserId;
         if (isAdmin) {
-            targetUserId = req.query.user_id;
+            targetUserId = requestedUserId;
             if (!targetUserId) {
                 return ResponseService.success(res, 'Success', []);
             }
         } else {
-            targetUserId = userId;
-        };
+            // Non-admin: sirf apni ya apne neeche ke users ki vehicles
+            targetUserId = requestedUserId || userId;
+            if (String(targetUserId).toLowerCase() !== String(userId).toLowerCase()) {
+                const subtreeIds = await getSubtreeIds(userId);
+                if (!subtreeIds.some((id) => String(id).toLowerCase() === String(targetUserId).toLowerCase())) {
+                    return res.status(403).json({ success: false, message: 'Access denied', errors: 403 });
+                }
+            }
+        }
         const devices = await customerDeviceModel.findAll({
             attributes: ['id', 'vehicle_no'],
             where: { CentralUserId: targetUserId },
@@ -146,6 +157,26 @@ export const parentDDLList = async (req, res) => {
             id: p.id,
             name: [p.first_name, p.last_name].filter(Boolean).join(' '),
             user_name: p.user_name,
+        }));
+        return ResponseService.success(res, 'Success', data);
+    } catch (error) {
+        return ResponseService.error(res, error.message);
+    }
+};
+
+// Direct sub-users of the logged-in user (customer). Empty => user has no one under them.
+export const childDDLList = async (req, res) => {
+    try {
+        const children = await userModel.findAll({
+            where: { parentId: req.userId, is_deleted: false, status: true },
+            attributes: ['id', 'first_name', 'last_name', 'user_name'],
+            order: [['first_name', 'ASC'], ['user_name', 'ASC']],
+        });
+
+        const data = children.map((c) => ({
+            id: c.id,
+            name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.user_name,
+            user_name: c.user_name,
         }));
         return ResponseService.success(res, 'Success', data);
     } catch (error) {

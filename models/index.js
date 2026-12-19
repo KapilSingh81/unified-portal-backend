@@ -77,6 +77,8 @@ export * from "./master/planMasterModel.js";
 export * from "./master/customerPlanModel.js";
 export * from "./master/simProfileMasterModel.js";
 export * from "./master/lookupMasterModel.js";
+export * from "./master/vehicleMasterModel.js";
+export * from "./master/vahanRcLookupModel.js";
 
 export * from "./device/portalDeviceModel.js";
 export * from "./device/deviceUploadModel.js";

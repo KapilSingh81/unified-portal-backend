@@ -1,3 +1,4 @@
+import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
 import { Router } from "express";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/deviceMakeMasterController.js";
@@ -103,7 +104,7 @@ router.post("/AddDeviceMakeMaster", ctrl.AddDeviceMakeMaster);
  *       404:
  *         description: Device make not found
  */
-router.post("/UpdateDeviceMakeMaster", ctrl.UpdateDeviceMakeMaster);
+router.post("/UpdateDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceMakeMaster);
 
 /**
  * @swagger
@@ -132,6 +133,6 @@ router.post("/UpdateDeviceMakeMaster", ctrl.UpdateDeviceMakeMaster);
  *       404:
  *         description: Device make not found
  */
-router.post("/DeleteDeviceMakeMaster", ctrl.DeleteDeviceMakeMaster);
+router.post("/DeleteDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_delete", "Inventory Section"), ctrl.DeleteDeviceMakeMaster);
 
 export default router;
