@@ -2,23 +2,54 @@ import ResponseService from "../../utils/httpService.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/simService/sensoriseService.js";
 
-const buildCommercialPayload = (iccids) => ({
-  action: "Commercial Activation",
-  ccoEntity: iccids.map((iccid) => ({
-    customerId: "SENSE1007",
-    utrNo: "00000",
-    invoiceNo: "000000",
-    iccid,
-    projectName: "AIS140_AS-IN-DL-000004",
-    productName: "QoSim UICC PLUG INDL DUAL Bootstrap 4G FGD BS_1 CS_12 (A,B) 300MB_200S",
-    price: "00",
-  })),
-  mkycEntity: iccids.map((iccid) => ({
-    mkyc_iccid: iccid,
-    imei: "111111111111111",
-    deviceSerialNo: "1111111111111111111",
-  })),
-});
+const ICCID_PATTERN = /^[a-zA-Z0-9]{15,25}$/;
+
+/** Sensorise expects requestDate as ddMMyy. */
+const sensoRequestDate = (date = new Date()) =>
+  `${String(date.getDate()).padStart(2, "0")}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getFullYear()).slice(-2)}`;
+
+/** Trims, de-duplicates and validates ICCIDs. Returns { iccids, invalid }. */
+const normaliseIccids = (input) => {
+  const list = (Array.isArray(input) ? input : [input])
+    .flatMap((v) => String(v ?? "").split(/[\s,]+/))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const iccids = [...new Set(list)];
+  return { iccids, invalid: iccids.filter((v) => !ICCID_PATTERN.test(v)) };
+};
+
+const buildCommercialPayload = (iccids) => {
+  const requestDate = sensoRequestDate();
+  return {
+    action: "Commercial Activation",
+    ccoEntity: iccids.map((iccid) => ({
+      customerId: "SENSE1007",
+      utrNo: "00000",
+      invoiceNo: "000000",
+      iccid,
+      projectName: "AIS140_AS-IN-DL-000004",
+      productName: "QoSim UICC PLUG INDL DUAL Bootstrap 4G FGD BS_1 CS_12 (A,B) 300MB_200S",
+      requestDate,
+      price: "00",
+    })),
+    // Sensorise API field is `iccid`; the service maps it to mkyc_iccid when saving.
+    mkycEntity: iccids.map((iccid) => ({
+      iccid,
+      imei: "111111111111111",
+      deviceSerialNo: "1111111111111111111",
+    })),
+  };
+};
+
+const runCommercialActivation = async (req, res, input, { single }) => {
+  const { iccids, invalid } = normaliseIccids(input);
+  if (!iccids.length) return ResponseService.error(res, "ICCID is required", null, 400);
+  if (single && iccids.length > 1) return ResponseService.error(res, "Enter only one ICCID", null, 400);
+  if (invalid.length) {
+    return ResponseService.error(res, `ICCID must be 15 to 25 alphanumeric characters: ${invalid.join(", ")}`, invalid, 400);
+  }
+  return respond(res, await svc.generateCommercialActivation(buildCommercialPayload(iccids), req.actor));
+};
 
 /** Generates a Sensorise API access key. */
 export const GenerateAccessKey = (_req, res) => {
@@ -123,8 +154,7 @@ export const ModifySimInformationBySkylabs = async (req, res) => {
 /** Triggers Sensorise commercial activation for a single ICCID. */
 export const GenerateCommercialActivationSingle = async (req, res) => {
   try {
-    const payload = buildCommercialPayload([req.body.iccid]);
-    return respond(res, await svc.generateCommercialActivation(payload, req.actor));
+    return await runCommercialActivation(req, res, req.body?.iccid, { single: true });
   } catch (err) {
     return ResponseService.error(res, err.message);
   }
@@ -133,9 +163,7 @@ export const GenerateCommercialActivationSingle = async (req, res) => {
 /** Triggers Sensorise commercial activation for an ICCID array. */
 export const GenerateCommercialActivationBulk = async (req, res) => {
   try {
-    const iccids = req.body.iccid || [];
-    const payload = buildCommercialPayload(iccids);
-    return respond(res, await svc.generateCommercialActivation(payload, req.actor));
+    return await runCommercialActivation(req, res, req.body?.iccid ?? [], { single: false });
   } catch (err) {
     return ResponseService.error(res, err.message);
   }
