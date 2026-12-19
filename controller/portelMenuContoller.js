@@ -1,7 +1,7 @@
 import ResponseService from "../utils/httpService.js";
 import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
-import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
+import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
@@ -199,7 +199,8 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
 
     const requireExplicitEditAndDelete = !isAdmin && ['Inventory Section', 'Fitment Section'].includes(modules[0].name);
-    const { rootsByModule, toItem } = buildModuleMenuTree(menus, effective, grantFullAccess, requireExplicitEditAndDelete);
+    const visibleMenus = isAdmin ? menus : menus.filter(m => canShowDriverMenu(m, effective));
+    const { rootsByModule, toItem } = buildModuleMenuTree(visibleMenus, effective, grantFullAccess, requireExplicitEditAndDelete);
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
 

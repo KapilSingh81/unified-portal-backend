@@ -9,7 +9,7 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import { getSubtreeIds } from "../utils/helper.js";
 import ResponseService from "../utils/httpService.js";
-import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
+import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isFixedSidebarModule } from "./portelMenuContoller.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
@@ -313,6 +313,7 @@ const DashboardOverview = async (req, res) => {
 
                 const hasExplicit = modMenus.some((m) => effective.has(m.id));
                 const grantedMenus = modMenus
+                    .filter(m => canShowDriverMenu(m, effective))
                     .filter((m) => !hasExplicit || (effective.get(m.id) && FLAGS.some((f) => effective.get(m.id)[f])))
                     .map((m) => {
                         const p = effective.get(m.id);

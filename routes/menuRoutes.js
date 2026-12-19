@@ -2,8 +2,13 @@ import express from 'express';
 import { Create, deleteMenu, List, update } from '../controller/menuController.js';
 import { MyMenus } from '../controller/portelMenuContoller.js';
 import Auth from '../middleware/auth.js';
+import { attachUserContext } from '../middleware/portalAuth.js';
+import { listQueryMenus, getMenuQueries } from '../controller/menuQueryReferenceController.js';
 
 const menuRouter = express.Router();
+
+menuRouter.get("/query-reference", Auth, attachUserContext, listQueryMenus);
+menuRouter.get("/query-reference/:menuId", Auth, attachUserContext, getMenuQueries);
 
 /**
  * @swagger

@@ -99,7 +99,7 @@ const buildRecord = (dto) => {
 };
 
 /** Returns the customer id when it is a live user of the actor's company that the actor may manage, else null. */
-const allowedCustomer = async (actor, userId) => {
+export const allowedCustomer = async (actor, userId) => {
   const id = clean(userId);
   if (!isUuid(id)) return null;
   const allowed = await resolveAccessibleUserIds(actor, id);

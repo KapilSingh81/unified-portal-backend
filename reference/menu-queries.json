@@ -1,0 +1,386 @@
+[
+  {
+    "id": "user-master",
+    "name": "User Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT id, user_name, first_name, last_name, status, parentId, company_id, role_id FROM dbo.user_master WHERE is_deleted=0;"
+      },
+      {
+        "title": "Create User",
+        "query": "--Session: @actor_id. Server: @password_hash from bcrypt, @id generated as UUID.\nINSERT INTO dbo.user_master (id, company_id, role_id, user_name, password, status, first_name, last_name, email, contact, parentId, is_subchild_create)\nVALUES (@id, @company_id, @role_id, @user_name, @password_hash, @status, @first_name, @last_name, LOWER(@email), @contact, @actor_id, @is_subchild_create);"
+      },
+      {
+        "title": "Update User",
+        "query": "-- Bind submitted fields only. This example shows a full update.\nUPDATE dbo.user_master SET role_id=@role_id, user_name=@user_name, password=@password_hash, status=@status, first_name=@first_name, last_name=@last_name, email=LOWER(@email), contact=@contact, is_subchild_create=@is_subchild_create WHERE id=@id AND is_deleted=0;"
+      },
+      {
+        "title": "Delete User",
+        "query": "--Read @parent_id from the target row. Execute both updates in one transaction.\nUPDATE dbo.user_master SET parentId=@parent_id WHERE parentId=@id AND is_deleted=0;\nUPDATE dbo.user_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;\n-- Create, Update and Delete also invoke audit logging and applicable integration logic."
+      }
+    ]
+  },
+  {
+    "id": "menu-master",
+    "name": "Menu Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, status, display_order FROM dbo.menu_master WHERE is_deleted=0;"
+      },
+      {
+        "title": "Create Menu",
+        "query": "INSERT INTO dbo.menu_master (id, module_id, parent_menu_id, name, url, icon, status, display_order)\nVALUES (@id, @module_id, @parent_menu_id, @name, @url, @icon, @status, @display_order);"
+      },
+      {
+        "title": "Update Menu",
+        "query": "UPDATE dbo.menu_master SET name=@name, url=@url, icon=@icon, status=@status, parent_menu_id=@parent_menu_id, display_order=@display_order WHERE id=@id AND is_deleted=0;\n-- Bind an explicit NULL to clear Menu Order. An omitted field keeps its stored value."
+      },
+      {
+        "title": "Delete Menu",
+        "query": "UPDATE dbo.menu_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;"
+      },
+      {
+        "title": "Reload Sidebar after Create or Update",
+        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, display_order FROM dbo.menu_master\nWHERE module_id=@module_id AND status=1 AND is_deleted=0\nORDER BY CASE WHEN display_order IS NULL THEN 1 ELSE 0 END, display_order, name, id;\n\n--API builds the parent-child tree and applies effective permissions. This query shows the ordering."
+      }
+    ]
+  },
+  {
+    "id": "upload-device",
+    "name": "Upload Device",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.portal_device_master WHERE company_id=@company_id AND is_deleted=0;"
+      },
+      {
+        "title": "Single Save / Bulk Proceed",
+        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);"
+      },
+      {
+        "title": "Edit Device",
+        "query": "UPDATE dbo.portal_device_master SET uid=@uid, imei=@imei, iccid=@iccid, fk_device_type_id=@fk_device_type_id, fk_device_make_id=@fk_device_make_id, fk_device_model_id=@fk_device_model_id, fk_sim_type_id=@fk_sim_type_id, fk_backend_id=@fk_backend_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.sim_master SET iccid=@iccid, fk_integrator_code=@fk_sim_type_id, fk_backend_id=@fk_backend_id, last_updated_date=@now WHERE fk_product_id=@device_id AND iccid=@old_iccid;"
+      },
+      {
+        "title": "Delete Device",
+        "query": "UPDATE dbo.portal_device_master SET is_deleted=1, is_active=0, deleted_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND is_active=1;\n-- Edit/Delete API also checks ownership, fitment linkage and concurrent updates."
+      }
+    ]
+  },
+  {
+    "id": "devices-inventory",
+    "name": "Devices / Inventory",
+    "events": [
+      {
+        "title": "Load All / Assigned / Available",
+        "query": "SELECT device_id, uid, imei, iccid, user_id, assigned_by_user_id,\n       CASE WHEN assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage\nFROM dbo.portal_device_master\nWHERE company_id=@company_id AND is_deleted=0\n  AND (@tab='All' OR (@tab='Assigned' AND assigned_by_user_id IS NOT NULL)\n       OR (@tab='Available' AND assigned_by_user_id IS NULL));\n-- Listing excerpt. The API adds user scope, search, pagination and joins."
+      },
+      {
+        "title": "Transfer to Child User",
+        "query": "UPDATE dbo.portal_device_master SET assigned_by_user_id=user_id, user_id=@child_user_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND user_id=@previous_owner_id AND assigned_by_user_id IS NULL AND is_active=1 AND is_deleted=0;\n-- Backend also calls its customer-device linking helper in the same transaction."
+      },
+      {
+        "title": "Delink",
+        "query": "UPDATE dbo.portal_device_master SET user_id=assigned_by_user_id, assigned_by_user_id=NULL, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND company_id=@company_id AND user_id=@child_user_id AND assigned_by_user_id=@previous_owner_id AND is_active=1 AND is_deleted=0;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND fk_assigned_by_user_id=@previous_owner_id AND fk_assigned_to_user_id=@child_user_id AND is_active=1;"
+      }
+    ]
+  },
+  {
+    "id": "backend-master",
+    "name": "Backend Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.Backend_Master WHERE IsDeleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.Backend_Master (BackendName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@BackendName, @actor_id, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.Backend_Master SET BackendName=@BackendName, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.Backend_Master SET IsDeleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;"
+      }
+    ]
+  },
+  {
+    "id": "product-type-master",
+    "name": "Product Type Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.store_device_category WHERE IsDeleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.store_device_category (device_category_name, created_date, IsDeleted)\nVALUES (@product_type_name, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.store_device_category SET device_category_name=@product_type_name, updated_date=@now WHERE pk_device_category_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.store_device_category SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_category_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "product-master",
+    "name": "Product Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.store_device_subcategory WHERE IsDeleted=0 AND (@product_type_id IS NULL OR fk_device_category_id=@product_type_id);"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.store_device_subcategory (fk_device_category_id, device_subcategory_name, isState, isPlan, fk_gst_id, device_price, created_date, IsDeleted)\nVALUES (@product_type_id, @product_name, @state, @plan, @hsn_id, @rate, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.store_device_subcategory SET device_subcategory_name=@product_name, isState=@state, isPlan=@plan, fk_gst_id=@hsn_id, device_price=@rate, updated_date=@now WHERE pk_device_subcategory_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.store_device_subcategory SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_subcategory_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "device-make-master",
+    "name": "Device Make Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.master_device_make WHERE is_deleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.master_device_make (device_make_name, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@make_name, @actor_id, @actor_id, @now, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.master_device_make SET device_make_name=@make_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.master_device_make SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "device-make-model-master",
+    "name": "Device Make Model Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT m.*, k.device_make_name FROM dbo.master_device_make_model m LEFT JOIN dbo.master_device_make k ON k.pk_device_make_id=m.fk_device_make_id WHERE m.is_deleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.master_device_make_model (device_model_name, fk_device_make_id, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@model_name, @make_id, @actor_id, @actor_id, @now, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.master_device_make_model SET device_model_name=@model_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.master_device_make_model SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "sim-profile-master",
+    "name": "SIM Profile Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT pk_sim_profile_id, sim_profile_name, first_sim_profile, second_sim_profile FROM dbo.master_sim_profile WHERE Deleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.master_sim_profile (sim_profile_name, first_sim_profile, second_sim_profile, third_sim_profile, CreatedBy, CreatedDate, Deleted)\nVALUES (@profile_name, @first_sim, @second_sim, NULL, @actor_id, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.master_sim_profile SET sim_profile_name=@profile_name, first_sim_profile=@first_sim, second_sim_profile=@second_sim, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_sim_profile_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.master_sim_profile SET Deleted=1, DeletedDate=@now, DeletedBy=@actor_id WHERE pk_sim_profile_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "driver-master",
+    "name": "Driver Master",
+    "events": [
+      {
+        "title": "Load Grid (Search & Pagination)",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (25, 50 or 100).\n-- @customer_id is the selected customer. Legacy drivers fall back to CreatedBy.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern);\n\nSELECT pk_driver_id, driver_name, employee_code, mobile, license_number,\n       license_expiry_date, city, is_active, CreatedDate, UpdatedDate\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern)\nORDER BY pk_driver_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Load Driver for Edit",
+        "query": "SELECT pk_driver_id, employee_code, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+      },
+      {
+        "title": "Create Driver",
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nINSERT INTO dbo.Driver_Master (\n  company_id, user_id, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @driver_name, @mobile, @alternate_mobile, @email,\n  @date_of_birth, @blood_group, @address, @city,\n  @state, @pincode, @license_number, @license_class,\n  @issuing_authority, @license_issue_date, @license_expiry_date,\n  @joining_date, @emergency_contact, @emergency_relationship, @emergency_mobile, @remarks,\n  @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nDECLARE @new_id INT = SCOPE_IDENTITY();\nUPDATE dbo.Driver_Master SET employee_code = CONCAT('EMP-', @new_id)\nWHERE pk_driver_id = @new_id AND company_id = @company_id;\nCOMMIT TRANSACTION;"
+      },
+      {
+        "title": "Update Driver",
+        "query": "-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nUPDATE dbo.Driver_Master\nSET driver_name = @driver_name,\n    mobile = @mobile,\n    alternate_mobile = @alternate_mobile,\n    email = @email,\n    date_of_birth = @date_of_birth,\n    blood_group = @blood_group,\n    address = @address,\n    city = @city,\n    state = @state,\n    pincode = @pincode,\n    license_number = @license_number,\n    license_class = @license_class,\n    issuing_authority = @issuing_authority,\n    license_issue_date = @license_issue_date,\n    license_expiry_date = @license_expiry_date,\n    joining_date = @joining_date,\n    emergency_contact = @emergency_contact,\n    emergency_relationship = @emergency_relationship,\n    emergency_mobile = @emergency_mobile,\n    remarks = @remarks,\n    is_active = @is_active,\n    UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+      },
+      {
+        "title": "Delete Driver (Soft Delete)",
+        "query": "-- @actor_id is the authenticated user.\nUPDATE dbo.Driver_Master\nSET is_deleted = 1, is_active = 0,\n    DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+      },
+      {
+        "title": "Fetch from Licence (Payment & Retry)",
+        "query": "-- Check an existing paid lookup before placing a Razorpay order.\nSELECT TOP (1) id, status, api_attempts, used_at, amount, currency\nFROM dbo.driver_dl_lookup\nWHERE company_id = @company_id AND user_id = @actor_id AND customer_id = @customer_id\n  AND dl_number = @dl_number AND dob = @dob\n  AND (status IN ('PAID','FETCHING') OR (status = 'USED' AND used_at >= DATEADD(hour,-24,SYSDATETIMEOFFSET())))\nORDER BY created_at DESC;\n-- Payment verification and the IDSPAY POST run on the server. No driver is created until Submit."
+      }
+    ]
+  },
+  {
+    "id": "hsn-master",
+    "name": "HSN Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.Master_GST WHERE IsDeleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.Master_GST (GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE)\nVALUES (@gst_name, @hsn_code, @cgst, @sgst, @igst, @effective_date);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.Master_GST SET GST_NAME=@gst_name, HSN_CODE=@hsn_code, CGST=@cgst, SGST=@sgst, IGST=@igst, EFF_DATE=@effective_date WHERE Pk_gst_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "UPDATE dbo.Master_GST SET IsDeleted=1, deleted_date=@now WHERE Pk_gst_id=@id;"
+      }
+    ]
+  },
+  {
+    "id": "states-master",
+    "name": "States Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.State_Master WHERE IsDeleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.State_Master (StateName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@state_name, @created_by, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.State_Master SET StateName=@state_name, UpdatedBy=@updated_by, UpdatedDate=@now WHERE StateId=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "-- The reviewed form service exposes Create and Update."
+      }
+    ]
+  },
+  {
+    "id": "rto-master",
+    "name": "RTO Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.RTO_Master WHERE IsDeleted=0;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.RTO_Master (RTOCode, RTOName, pk_StateId, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@rto_code, @rto_name, @state_id, @created_by, @now, 0);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.RTO_Master SET RTOCode=@rto_code, RTOName=@rto_name, pk_StateId=@state_id, UpdatedBy=@updated_by, UpdatedDate=@now WHERE RTOId=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "-- The reviewed form service exposes Create and Update."
+      }
+    ]
+  },
+  {
+    "id": "city-master",
+    "name": "City Master",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT * FROM dbo.district_master WHERE status_id=1;"
+      },
+      {
+        "title": "Create",
+        "query": "INSERT INTO dbo.district_master (pk_state_id, district_name, status_id)\nVALUES (@state_id, @city_name, 1);"
+      },
+      {
+        "title": "Update",
+        "query": "UPDATE dbo.district_master SET pk_state_id=@state_id, district_name=@city_name, status_id=1 WHERE district_id=@id;"
+      },
+      {
+        "title": "Delete",
+        "query": "-- The reviewed form service exposes Create and Update."
+      }
+    ]
+  },
+  {
+    "id": "fitment",
+    "name": "Fitment",
+    "events": [
+      {
+        "title": "Load Grid",
+        "query": "SELECT ar.*, d.imei, d.iccid, s.fk_status FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id LEFT JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id WHERE ar.company_id=@company_id;"
+      },
+      {
+        "title": "IMEI Lookup / Registration Type dropdown",
+        "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;"
+      },
+      {
+        "title": "Create Fitment",
+        "query": "-- One transaction. @device_id, @owner_id and @company_id come from the scoped device.\n-- @actor_id comes from session. @now and @invoice_no are server-generated.\n-- @rc_document and @aadhar_document are stored asset paths.\nINSERT INTO dbo.device_activation_request (company_id, user_id, fk_device_id, fk_state_id, fk_rto_id, fk_state_backend_map, permit_holder_name, permit_holder_mobile, permit_holder_address, permit_holder_aadhar, fk_registration_type, vehicle_no, vehicle_mfg_year, vehicle_chassis_no, vehicle_engine_no, vehicle_make, vehicle_model, rc_document, aadhar_document, fk_created_by, creation_time, last_update_on, fk_owner_id)\nVALUES (@company_id, @owner_id, @device_id, @state_id, @rto_id, @state_backend_map_id, @customer_name, @mobile, @address, @aadhaar, @registration_type_id, @vehicle_no, @registration_year, @chassis_no, @engine_no, @vehicle_make, @vehicle_model, @rc_document, @aadhar_document, @actor_id, @now, @now, @owner_id);\n-- Bind @ar_id to the generated device_activation_request.id.\nINSERT INTO dbo.device_activation_request_status (fk_ar_id, fk_status, comment, creation_time, last_update_time)\nVALUES (@ar_id, 0, 'Pending', @now, @now);\nINSERT INTO dbo.oem_fitment_certificate_details (fk_ar_id, invoice_no, invoice_date, calibration_date, recalibration, panic_count, Installation_date, type_tac_no, creation_time, last_update_time)\nVALUES (@ar_id, @invoice_no, @invoice_date, @calibration_date, @recalibration, @panic_count, @installation_date, @type_tac_no, @now, @now);\nINSERT INTO dbo.ar_certificate (fk_ar_id, backend_certificate, authority_certificate, creation_time, last_update_on)\nVALUES (@ar_id, NULL, NULL, @now, @now);"
+      },
+      {
+        "title": "Edit Fitment",
+        "query": "UPDATE dbo.device_activation_request SET fk_state_id=@state_id, fk_rto_id=@rto_id, permit_holder_name=@customer_name, permit_holder_mobile=@mobile, permit_holder_address=@address, permit_holder_aadhar=@aadhaar, vehicle_no=@vehicle_no, vehicle_chassis_no=@chassis_no, vehicle_engine_no=@engine_no, vehicle_make=@vehicle_make, vehicle_model=@vehicle_model, rc_document=@rc_document, aadhar_document=@aadhar_document, last_update_on=@now WHERE id=@ar_id;\n-- Edit also updates the existing MIS row in the same transaction. Bind retained values for omitted fields."
+      },
+      {
+        "title": "Edit Fitment / Save MIS Details",
+        "query": "UPDATE dbo.oem_fitment_certificate_details SET invoice_no=@invoice_no, invoice_date=@invoice_date, calibration_date=@calibration_date, recalibration=@recalibration, panic_count=@panic_count, Installation_date=@installation_date, type_tac_no=@type_tac_no, last_update_time=@now WHERE fk_ar_id=@ar_id;"
+      },
+      {
+        "title": "Update Status",
+        "query": "UPDATE dbo.device_activation_request_status SET fk_status=@status_id, comment=@comment, last_update_time=@now WHERE fk_ar_id=@ar_id;"
+      },
+      {
+        "title": "Save SIM Details",
+        "query": "UPDATE dbo.sim_master SET first_imsi=@first_imsi, first_sim=@first_sim, second_imsi=@second_imsi, second_sim=@second_sim, activated_date=@activated_date, valid_till_date=@valid_till_date, last_updated_date=@now WHERE iccid=@device_iccid;"
+      },
+      {
+        "title": "Upload Certificate",
+        "query": "UPDATE dbo.ar_certificate SET backend_certificate=@backend_certificate_path, authority_certificate=@authority_certificate_path, last_update_on=@now WHERE fk_ar_id=@ar_id;"
+      },
+      {
+        "title": "MIS Download / Certificate Download",
+        "query": "SELECT * FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nSELECT backend_certificate, authority_certificate FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;"
+      },
+      {
+        "title": "Delete Fitment",
+        "query": "-- After API authorization, delete dependent rows first in one transaction.\nDELETE FROM dbo.device_activation_request_status WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.device_activation_request WHERE id=@ar_id;"
+      }
+    ]
+  }
+]
