@@ -104,7 +104,7 @@ router.post("/AddDeviceMakeMaster", ctrl.AddDeviceMakeMaster);
  *       404:
  *         description: Device make not found
  */
-router.post("/UpdateDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceMakeMaster);
+router.post("/UpdateDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_edit"), ctrl.UpdateDeviceMakeMaster);
 
 /**
  * @swagger
@@ -133,6 +133,6 @@ router.post("/UpdateDeviceMakeMaster", requireMenuPermission(["/portal/inventory
  *       404:
  *         description: Device make not found
  */
-router.post("/DeleteDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_delete", "Inventory Section"), ctrl.DeleteDeviceMakeMaster);
+router.post("/DeleteDeviceMakeMaster", requireMenuPermission(["/portal/inventory/device-makes"], "can_delete"), ctrl.DeleteDeviceMakeMaster);
 
 export default router;

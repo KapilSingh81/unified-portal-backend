@@ -90,7 +90,7 @@ router.post("/AddBackend", ctrl.AddBackend);
  *       409:
  *         description: Backend already exists
  */
-router.post("/UpdateBackend", requireMenuPermission(["/portal/inventory/backends"], "can_edit", "Inventory Section"), ctrl.UpdateBackend);
+router.post("/UpdateBackend", requireMenuPermission(["/portal/inventory/backends"], "can_edit"), ctrl.UpdateBackend);
 
 /**
  * @swagger
@@ -119,6 +119,6 @@ router.post("/UpdateBackend", requireMenuPermission(["/portal/inventory/backends
  *       404:
  *         description: Backend not found
  */
-router.post("/DeleteBackendData", requireMenuPermission(["/portal/inventory/backends"], "can_delete", "Inventory Section"), ctrl.DeleteBackendData);
+router.post("/DeleteBackendData", requireMenuPermission(["/portal/inventory/backends"], "can_delete"), ctrl.DeleteBackendData);
 
 export default router;

@@ -117,7 +117,7 @@ router.post("/CreateSimProfileMaster", ctrl.CreateSimProfileMaster);
  *       404:
  *         description: SIM profile not found
  */
-router.post("/UpdateSimProfileMaster", requireMenuPermission(["/portal/inventory/sim-profiles"], "can_edit", "Inventory Section"), ctrl.UpdateSimProfileMaster);
+router.post("/UpdateSimProfileMaster", requireMenuPermission(["/portal/inventory/sim-profiles"], "can_edit"), ctrl.UpdateSimProfileMaster);
 
 /**
  * @swagger
@@ -140,6 +140,6 @@ router.post("/UpdateSimProfileMaster", requireMenuPermission(["/portal/inventory
  *       404:
  *         description: SIM profile not found
  */
-router.get("/DeleteSimProfileMaster", requireMenuPermission(["/portal/inventory/sim-profiles"], "can_delete", "Inventory Section"), ctrl.DeleteSimProfileMaster);
+router.get("/DeleteSimProfileMaster", requireMenuPermission(["/portal/inventory/sim-profiles"], "can_delete"), ctrl.DeleteSimProfileMaster);
 
 export default router;

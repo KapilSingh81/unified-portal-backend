@@ -2,13 +2,13 @@ import { menuModel, moduleModel } from "../models/index.js";
 import { getEffectivePermissions } from "../utils/permission.js";
 import ResponseService from "../utils/httpService.js";
 
-export const requireMenuPermission = (routes, flag = "can_view", moduleName) => async (req, res, next) => {
+export const requireMenuPermission = (routes, flag = "can_view") => async (req, res, next) => {
   try {
     const menus = await menuModel.findAll({
       where: { url: routes, status: true, is_deleted: false },
       include: [{
         model: moduleModel, as: "module", attributes: [], required: true,
-        where: { status: true, is_deleted: false, ...(moduleName ? { name: moduleName } : {}) },
+        where: { status: true, is_deleted: false },
       }],
       attributes: ["id"], raw: true,
     });

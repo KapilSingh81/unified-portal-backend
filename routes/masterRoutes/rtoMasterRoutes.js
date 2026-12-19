@@ -115,6 +115,6 @@ router.post("/AddRTO", requireMenuPermission(["/portal/fitment/rtos", "/portal/m
  *       409:
  *         description: RTO already exists
  */
-router.post("/UpdateRTO", requireMenuPermission(["/portal/fitment/rtos"], "can_edit", "Fitment Section"), ctrl.UpdateRTO);
+router.post("/UpdateRTO", requireMenuPermission(["/portal/fitment/rtos"], "can_edit"), ctrl.UpdateRTO);
 
 export default router;

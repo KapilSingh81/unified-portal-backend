@@ -72,7 +72,7 @@ router.get("/GetGSTList", ctrl.GetGSTList);
  *       409:
  *         description: GST slab already exists for this HSN and IGST
  */
-router.post("/CreateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_add", "Inventory Section"), ctrl.CreateGST);
+router.post("/CreateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_add"), ctrl.CreateGST);
 
 /**
  * @swagger
@@ -121,10 +121,10 @@ router.post("/CreateGST", requireMenuPermission(["/portal/inventory/hsn-master"]
  *       409:
  *         description: GST slab already exists
  */
-router.post("/UpdateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_edit", "Inventory Section"), ctrl.UpdateGST);
+router.post("/UpdateGST", requireMenuPermission(["/portal/inventory/hsn-master"], "can_edit"), ctrl.UpdateGST);
 
 router.post("/DeleteGST",
-  requireMenuPermission(["/portal/inventory/hsn-master"], "can_delete", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/hsn-master"], "can_delete"),
   ctrl.DeleteGST);
 
 export default router;

@@ -90,10 +90,10 @@ router.post("/AddDeviceCategoryData", ctrl.AddDeviceCategoryData);
  *       409:
  *         description: Device category already exists
  */
-router.post("/UpdateDeviceCategoryData", requireMenuPermission(["/portal/inventory/product-types"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceCategoryData);
+router.post("/UpdateDeviceCategoryData", requireMenuPermission(["/portal/inventory/product-types"], "can_edit"), ctrl.UpdateDeviceCategoryData);
 
 router.post("/DeleteDeviceCategoryData",
-  requireMenuPermission(["/portal/inventory/product-types"], "can_delete", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/product-types"], "can_delete"),
   ctrl.DeleteDeviceCategoryData);
 
 export default router;

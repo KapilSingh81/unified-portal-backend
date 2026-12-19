@@ -264,10 +264,10 @@ router.post("/UploadDeviceData", checkMenuAccess("Upload Device", "can_add"), ex
 router.post("/AddStockDevice", checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
 
 router.post("/UpdateStockDevice",
-  requireMenuPermission(["/portal/inventory/upload"], "can_edit", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/upload"], "can_edit"),
   ctrl.UpdateStockDevice);
 router.post("/DeleteStockDevice",
-  requireMenuPermission(["/portal/inventory/upload"], "can_delete", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/upload"], "can_delete"),
   ctrl.DeleteStockDevice);
 
 export default router;

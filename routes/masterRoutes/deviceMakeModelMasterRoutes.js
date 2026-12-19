@@ -112,7 +112,7 @@ router.post("/AddDeviceMakeModelMaster", ctrl.AddDeviceMakeModelMaster);
  *       404:
  *         description: Device model not found
  */
-router.post("/UpdateDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceMakeModelMaster);
+router.post("/UpdateDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_edit"), ctrl.UpdateDeviceMakeModelMaster);
 
 /**
  * @swagger
@@ -139,6 +139,6 @@ router.post("/UpdateDeviceMakeModelMaster", requireMenuPermission(["/portal/inve
  *       404:
  *         description: Device model not found
  */
-router.post("/DeleteDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_delete", "Inventory Section"), ctrl.DeleteDeviceMakeModelMaster);
+router.post("/DeleteDeviceMakeModelMaster", requireMenuPermission(["/portal/inventory/device-models"], "can_delete"), ctrl.DeleteDeviceMakeModelMaster);
 
 export default router;
