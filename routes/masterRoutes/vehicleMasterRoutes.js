@@ -15,7 +15,7 @@ router.use(...portalAuth);
  *   schemas:
  *     VehicleMasterInput:
  *       type: object
- *       required: [user_id, reg_no, vehicle_class, chassis_no, engine_no, manufacturer_name, model, fuel_type, reg_date, owner_name, rc_expiry_date, insurance_upto]
+ *       required: [user_id, reg_no, vehicle_class, chassis_no, engine_no, manufacturer_name, model, fuel_type, reg_date, fk_state_id, owner_name, rc_expiry_date, insurance_upto]
  *       properties:
  *         user_id: { type: string, format: uuid, description: "Customer the vehicle belongs to" }
  *         reg_no: { type: string, example: UP33BC0660 }
@@ -27,6 +27,7 @@ router.use(...portalAuth);
  *         fuel_type: { type: string, enum: [PETROL, DIESEL, CNG, LPG, ELECTRIC, PETROL/CNG, PETROL/LPG, HYBRID] }
  *         vehicle_colour: { type: string, example: POLAR WHITE }
  *         reg_date: { type: string, format: date, example: "2018-12-22" }
+ *         fk_state_id: { type: integer, example: 9, description: "State_Master.StateId (State/StateList)" }
  *         is_commercial: { type: boolean, example: false, description: "If true, fitness_upto and permit_upto become required" }
  *         owner_name: { type: string, example: ASHISH KUMAR SHARMA }
  *         owner_father_name: { type: string }

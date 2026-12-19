@@ -26,6 +26,7 @@ import trackingRoutes from "./routes/trackingRoutes.js";
 import portalRouter from "./routes/portalRoutes.js";
 import { MyMenus } from "./controller/portelMenuContoller.js";
 import Auth from "./middleware/auth.js";
+import { startLiveDataPoller } from "./services/trackingService/liveDataService.js";
 
 const app = express();
 
@@ -88,6 +89,7 @@ const PORT = process.env.PORT || 4000;
 connectDB()
     .then(() => {
         app.listen(PORT, () => console.log(`Api is listening on http://localhost:${PORT}`));
+        startLiveDataPoller();
     })
     .catch((err) => {
         console.error("❌ DB Error:", err.message);

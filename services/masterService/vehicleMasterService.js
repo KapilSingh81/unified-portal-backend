@@ -1,5 +1,5 @@
 import { Op } from "sequelize";
-import { master_vehicle, userModel } from "../../models/index.js";
+import { master_vehicle, State_Master, userModel } from "../../models/index.js";
 import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { isUuid } from "../../utils/validate.js";
 
@@ -40,6 +40,7 @@ const buildRecord = (dto) => {
     fuel_type: clean(dto.fuel_type).toUpperCase(),
     vehicle_colour: orNull(dto.vehicle_colour),
     reg_date: toDateOnly(dto.reg_date),
+    fk_state_id: Number(dto.fk_state_id) > 0 ? Number(dto.fk_state_id) : null,
     is_commercial: dto.is_commercial === true || dto.is_commercial === "true" || dto.is_commercial === 1,
 
     owner_name: clean(dto.owner_name),
@@ -67,6 +68,7 @@ const buildRecord = (dto) => {
     model: "Model",
     fuel_type: "Fuel type",
     reg_date: "Registration date",
+    fk_state_id: "State",
     owner_name: "Owner name",
     rc_expiry_date: "RC expiry date",
     insurance_upto: "Insurance valid upto",
@@ -117,6 +119,20 @@ const scopedWhere = async (actor, pk) => {
   return where;
 };
 
+/** True when the id is a live State_Master row. */
+const stateExists = async (stateId) =>
+  !!(await State_Master.findOne({ where: { StateId: stateId, IsDeleted: 0 }, attributes: ["StateId"], raw: true }));
+
+/** Adds `state_name` to each vehicle row (for the list / edit form). */
+const withStateNames = async (rows) => {
+  const ids = [...new Set(rows.map((r) => r.fk_state_id).filter(Boolean))];
+  const states = ids.length
+    ? await State_Master.findAll({ where: { StateId: { [Op.in]: ids } }, attributes: ["StateId", "StateName"], raw: true })
+    : [];
+  const names = new Map(states.map((s) => [s.StateId, s.StateName]));
+  return rows.map((r) => ({ ...r, state_name: names.get(r.fk_state_id) ?? null }));
+};
+
 /** A live vehicle of this customer with this registration number (used by Fitment). */
 export const findCustomerVehicle = (companyId, userId, regNo) =>
   master_vehicle.findOne({
@@ -158,7 +174,7 @@ export const getVehicleList = async (actor, { user_id, searchText = "", pageNumb
     limit,
     raw: true,
   });
-  return { status: 200, message: "Vehicles fetched successfully", data: { data: rows, totalCount: count, pageNumber: page, pageSize: limit } };
+  return { status: 200, message: "Vehicles fetched successfully", data: { data: await withStateNames(rows), totalCount: count, pageNumber: page, pageSize: limit } };
 };
 
 export const getVehicleById = async (actor, id) => {
@@ -166,7 +182,8 @@ export const getVehicleById = async (actor, id) => {
   if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
   const row = await master_vehicle.findOne({ where: await scopedWhere(actor, pk), raw: true });
   if (!row) return { status: 404, message: "Vehicle not found" };
-  return { status: 200, message: "Vehicle fetched successfully", data: row };
+  const [withState] = await withStateNames([row]);
+  return { status: 200, message: "Vehicle fetched successfully", data: withState };
 };
 
 export const addVehicle = async (dto, actor) => {
@@ -174,6 +191,7 @@ export const addVehicle = async (dto, actor) => {
   if (!customer) return { status: 400, message: "Please select Customer first" };
   const { error, data } = buildRecord(dto);
   if (error) return { status: 400, message: error };
+  if (!(await stateExists(data.fk_state_id))) return { status: 400, message: "Invalid State" };
   const dup = await findDuplicate(actor.companyId, data);
   if (dup) return { status: 409, message: dup };
 
@@ -199,6 +217,7 @@ export const updateVehicle = async (dto, actor) => {
 
   const { error, data } = buildRecord(dto);
   if (error) return { status: 400, message: error };
+  if (!(await stateExists(data.fk_state_id))) return { status: 400, message: "Invalid State" };
   const dup = await findDuplicate(actor.companyId, data, pk);
   if (dup) return { status: 409, message: dup };
 

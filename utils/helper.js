@@ -78,14 +78,17 @@ export const getActor = async (userId) => {
 
 export const getSubtreeIds = async (rootId) => {
     const rows = await sequelize.query(
+        // Skips self-parent rows (id = parentId, e.g. top admins) and stops at
+        // 50 levels so a bad parent cycle (A -> B -> A) can't loop forever.
         `WITH tree AS (
-            SELECT id FROM user_master WHERE parentId = :rootId AND is_deleted = 0
+            SELECT id, 1 AS lvl FROM user_master
+            WHERE parentId = :rootId AND id <> :rootId AND is_deleted = 0
             UNION ALL
-            SELECT u.id FROM user_master u
+            SELECT u.id, t.lvl + 1 FROM user_master u
             INNER JOIN tree t ON u.parentId = t.id
-            WHERE u.is_deleted = 0
+            WHERE u.is_deleted = 0 AND u.id <> u.parentId AND u.id <> :rootId AND t.lvl < 50
         )
-        SELECT id FROM tree OPTION (MAXRECURSION 100)`,
+        SELECT DISTINCT id FROM tree OPTION (MAXRECURSION 100)`,
         { replacements: { rootId }, type: QueryTypes.SELECT }
     );
     return rows.map((r) => r.id);
