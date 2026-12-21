@@ -1,0 +1,414 @@
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../../config/db.config.js";
+import { INACTIVE_GAP_SECONDS, getNowIstStr, isValidCoord } from "../../controller/durationController.js";
+
+/**
+ * Live data poller.
+ *
+ * Every LIVE_DATA_INTERVAL_MS (default 10s) ONE query reads
+ *   customer_device + tbl_last_eventdata + tbl_last_status_eventdata
+ *   + customer_device_meta_data + customer_device_validity
+ * for all devices, builds the live payload per device, and diffs it against
+ * the previous tick. Only devices whose data actually changed get a new
+ * `version`, so the API can return just the changes (?since=<version>).
+ *
+ * The DB load stays at 1 query per interval regardless of how many users
+ * are watching.
+ */
+
+const INTERVAL_MS = Math.max(2000, Number(process.env.LIVE_DATA_INTERVAL_MS) || 10000);
+const TOMBSTONE_TTL_MS = 10 * 60 * 1000; // remember removed devices for 10 min
+const BOOT_TIME = Date.now();
+
+// fk_device_type -> protocol name (no master table for this in the DB yet)
+const DEVICE_TYPE_NAMES = { 43: "FMB120" };
+
+/** deviceId -> { deviceId, userId, base, hash, statusLabel, statusSince, version } */
+const cache = new Map();
+/** deviceId -> { userId, version } for devices that disappeared */
+const removed = new Map();
+/** called after every successful refresh (used by the SSE stream) */
+const tickListeners = new Set();
+
+let currentVersion = 0;
+let lastTickAt = null;
+let timer = null;
+let running = false;
+let readyResolve;
+const ready = new Promise((r) => (readyResolve = r));
+
+// ---------------------------------------------------------------- helpers
+
+const num = (v, def = 0) => (v === null || v === undefined || v === "" ? def : Number(v));
+const numOrNull = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+const isoOrNull = (s) => (s && !s.startsWith("1900") && !s.startsWith("1970") ? s : null);
+const strToMs = (s) => Date.parse(`${s.replace(" ", "T")}Z`); // IST-naive strings, compared to IST-naive now
+const normId = (id) => String(id).toLowerCase();
+
+/** "2 days 3 hours 2 min 08 sec" (leading zero units left out, e.g. "5 min 08 sec") */
+const formatSpan = (seconds) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = String(s % 60).padStart(2, "0");
+    const parts = [];
+    if (d) parts.push(`${d} ${d === 1 ? "day" : "days"}`);
+    if (d || h) parts.push(`${h} ${h === 1 ? "hour" : "hours"}`);
+    if (d || h || m) parts.push(`${m} min`);
+    parts.push(`${sec} sec`);
+    return parts.join(" ");
+};
+
+const STATUS_LABELS = {
+    idle: "Idle since",
+    stop: "Stopped since",
+    inactive: "Offline since",
+};
+
+/**
+ * Ignition and speed come from tbl_last_status_eventdata (status 1 = on);
+ * if a device has no row there, di1 / speed from tbl_last_eventdata are used.
+ */
+const ignitionAndSpeed = (r) => {
+    const hasStatusRow = r.ls_status !== null && r.ls_status !== undefined;
+    return {
+        on: hasStatusRow ? Number(r.ls_status) === 1 : Number(r.di1) === 1,
+        speed: num(hasStatusRow ? r.ls_speed : r.speed),
+    };
+};
+
+/**
+ * nodata   : no last packet or no valid location
+ * inactive : last packet older than 1 hour (Offline)
+ * running  : status 1 and speed > 0
+ * idle     : status 1 and speed 0
+ * stop     : status 0
+ */
+const classify = (r, nowMs) => {
+    const last = isoOrNull(r.last_time);
+    if (!last || !isValidCoord(r)) return "nodata";
+    if ((nowMs - strToMs(last)) / 1000 > INACTIVE_GAP_SECONDS) return "inactive";
+    const { on, speed } = ignitionAndSpeed(r);
+    if (on && speed > 0) return "running";
+    if (on) return "idle";
+    return "stop";
+};
+
+/** Internal battery % from IPV (Li-ion cell voltage) */
+const batteryInfo = (ipv, epc) => {
+    const v = num(ipv);
+    let pct;
+    if (v >= 4.0) pct = 100;
+    else if (v >= 3.9) pct = 80;
+    else if (v >= 3.8) pct = 60;
+    else if (v >= 3.7) pct = 40;
+    else if (v >= 3.6) pct = 20;
+    else if (v > 0) pct = 10;
+    else pct = 0;
+
+    const color = pct >= 60 ? "green" : pct >= 30 ? "orange" : "red";
+    let icon;
+    if (Number(epc) === 1) icon = "battery_charging_full";
+    else if (pct === 0) icon = "battery_alert";
+    else if (pct >= 100) icon = "battery_full";
+    else icon = `battery_${Math.max(1, Math.round((pct / 100) * 6))}_bar`;
+
+    return { status: `${pct}%`, color, icon };
+};
+
+const daysUntil = (dateStr, todayStr) => {
+    if (!dateStr) return null;
+    return Math.round((Date.parse(`${dateStr}T00:00:00Z`) - Date.parse(`${todayStr}T00:00:00Z`)) / 86400000);
+};
+
+// ---------------------------------------------------------------- query
+
+const LIVE_SQL = `
+SELECT cd.id                                         AS device_id,
+       cd.CentralUserId                              AS user_id,
+       cd.device_uid, cd.device_imei, cd.fk_device_type, cd.fk_vehicle_type,
+       cd.vehicle_no, cd.sim_phone_number,
+       CONVERT(varchar(10), cd.installation_on, 120) AS installation_on,
+
+       CONVERT(varchar(19), le.time_stamp, 120)      AS last_time,
+       CONVERT(varchar(19), le.gps_time_stamp, 120)  AS gps_time,
+       le.gps_status, le.latitude, le.longitude, le.heading, le.speed,
+       le.di1, le.di2, le.di3, le.do1, le.do2, le.do3,
+       le.temp_1, le.temp_2, le.epc, le.epv, le.ipv,
+       le.server_socket, le.day_distance, le.soft_odometer, le.odometer,
+
+       ls.status                                     AS ls_status,
+       ls.speed                                      AS ls_speed,
+       CONVERT(varchar(19), ls.time_stamp, 120)      AS ls_time,
+       CONVERT(varchar(19), ls.engine_status_time, 120) AS engine_time,
+
+       md.is_ignition_enable, md.is_ac_enable, md.is_door_enable, md.is_temp_enable,
+       md.overspeed_limit, md.enable_parking, md.parking_latitude, md.parking_longitude,
+       md.is_relay_on,
+
+       v.id                                          AS v_id,
+       v.current_point_type,
+       CONVERT(varchar(10), v.next_recharge_date, 120)     AS next_recharge_date,
+       CONVERT(varchar(10), v.customer_recharge_date, 120) AS customer_recharge_date,
+       CONVERT(varchar(10), v.creation_time, 120)          AS v_creation_time,
+       CONVERT(varchar(10), v.last_update_time, 120)       AS v_last_update_time
+FROM customer_device cd
+LEFT JOIN tbl_last_eventdata        le ON le.fk_device_id = cd.id
+LEFT JOIN tbl_last_status_eventdata ls ON ls.fk_device_id = cd.id
+LEFT JOIN customer_device_meta_data md ON md.fk_device_id = cd.id
+LEFT JOIN customer_device_validity  v  ON v.fk_device_id  = cd.id
+ORDER BY cd.vehicle_no ASC, cd.id ASC`;
+
+const T = (s) => (s ? s.replace(" ", "T") : null); // "yyyy-mm-dd hh:mm:ss" -> "yyyy-mm-ddThh:mm:ss"
+const D = (s) => (s ? `${s}T00:00:00` : null);
+const NULL_DATE = "0001-01-01T00:00:00";
+
+/** Build the payload (everything except the time-relative StatusDuration) */
+const buildEntry = (r, nowMs, todayStr) => {
+    const deviceId = Number(r.device_id);
+    const activity = classify(r, nowMs);
+    const lastTime = isoOrNull(r.last_time);
+    const statusSince =
+        activity === "inactive" ? lastTime : activity === "nodata" ? null : isoOrNull(r.ls_time) || lastTime;
+    const has = (flag) => Number(flag) === 1;
+
+    const base = {
+        ResultCode: 1,
+        ResultMessage: null,
+        Device: {
+            Id: deviceId,
+            DeviceUId: r.device_uid || r.device_imei || "",
+            DeviceType: numOrNull(r.fk_device_type),
+            DeviceTypeMeta: {
+                Id: numOrNull(r.fk_device_type),
+                Name: DEVICE_TYPE_NAMES[r.fk_device_type] || null,
+                Ip: "-",
+                Port: "-",
+                BleSupport: 0,
+                CreationTime: NULL_DATE,
+                LastUpdateOn: NULL_DATE,
+                parent_id: 0,
+                DeviceMakerName: null,
+                formatted_DeviceId: null,
+                formatted_DeviceName: null,
+            },
+            DeviceImei: r.device_imei || "",
+            InstallationDate: D(r.installation_on) || NULL_DATE,
+            NextRechargeDate: D(r.next_recharge_date) || NULL_DATE,
+            BLESupport: 0,
+            VehicleType: numOrNull(r.fk_vehicle_type),
+            VehicleNo: r.vehicle_no || null,
+            SimPhoneNumber: r.sim_phone_number || null,
+            Is_magnet: 0,
+            UserId: r.user_id || null,
+        },
+        Eventdata: lastTime
+            ? {
+                  Timestamp: T(lastTime),
+                  GpsStatus: num(r.gps_status),
+                  Latitude: num(r.latitude),
+                  Longitude: num(r.longitude),
+                  Heading: num(r.heading),
+                  Speed: num(r.speed),
+                  DO1: num(r.do1),
+                  DO2: num(r.do2),
+                  DO3: num(r.do3),
+                  Temp1: num(r.temp_1),
+                  Temp2: num(r.temp_2),
+                  EPC: num(r.epc),
+                  EPV: num(r.epv),
+                  IPV: num(r.ipv),
+                  ServerSocket: r.server_socket || null,
+                  DayDistance: num(r.day_distance),
+                  GpsTimestamp: T(isoOrNull(r.gps_time) || lastTime),
+              }
+            : null,
+        PointValidity:
+            r.v_id !== null && r.v_id !== undefined
+                ? {
+                      Id: Number(r.v_id),
+                      DeviceId: deviceId,
+                      CurrentPointType: num(r.current_point_type),
+                      NextRechargeDue: D(r.next_recharge_date),
+                      CustomerRechargeDue: D(r.customer_recharge_date),
+                      CreationTime: D(r.v_creation_time) || NULL_DATE,
+                      LastUpdateOn: D(r.v_last_update_time) || NULL_DATE,
+                      Days: daysUntil(r.next_recharge_date, todayStr),
+                  }
+                : null,
+        Peripherial: {
+            ACC: has(r.is_ignition_enable) ? num(r.di1) : null,
+            Door: has(r.is_door_enable) ? num(r.di3) : null,
+            AC: has(r.is_ac_enable) ? num(r.di2) : null,
+            Temp: has(r.is_temp_enable) ? num(r.temp_1) : null,
+            Fuel: null,
+            OverSpeedLimit: numOrNull(r.overspeed_limit) || null,
+            Parking: {
+                Status: num(r.enable_parking),
+                Latitude: num(r.parking_latitude),
+                Longitude: num(r.parking_longitude),
+            },
+            Relay: numOrNull(r.is_relay_on),
+        },
+        ActivationDate: null,
+        NextRechargeDue: D(r.next_recharge_date),
+        EngineStatus: T(isoOrNull(r.engine_time)),
+        Battery: lastTime ? batteryInfo(r.ipv, r.epc) : null,
+        StatusDuration: null, // filled at read time (changes every second)
+        StatusSince: T(statusSince),
+        ActivityStatus: activity,
+        EngineDuration: null,
+        Status: num(r.ls_status),
+        SubStatus: 0,
+        totaldistance: num(r.soft_odometer ?? r.odometer),
+    };
+
+    const { speed } = ignitionAndSpeed(r);
+    return {
+        deviceId,
+        userId: r.user_id ? normId(r.user_id) : null,
+        base,
+        hash: `${JSON.stringify(base)}|${speed}`, // speed is used in "Running .. km/h"
+        activity,
+        speed,
+        statusLabel: STATUS_LABELS[activity] || null,
+        statusSince,
+    };
+};
+
+/** Final payload for a client with a fresh StatusDuration */
+const render = (entry, nowMs) => {
+    const out = { ...entry.base };
+    if (entry.activity === "running") {
+        out.StatusDuration = `Running ${Math.round(entry.speed)} km/h`;
+    } else if (entry.statusLabel && entry.statusSince) {
+        out.StatusDuration = `${entry.statusLabel} ${formatSpan((nowMs - strToMs(entry.statusSince)) / 1000)}`;
+    }
+    return out;
+};
+
+// ---------------------------------------------------------------- polling
+
+const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+        const rows = await sequelize.query(LIVE_SQL, { type: QueryTypes.SELECT });
+        const nowStr = getNowIstStr();
+        const nowMs = strToMs(nowStr);
+        const todayStr = nowStr.slice(0, 10);
+        const version = Math.max(Date.now(), currentVersion + 1);
+
+        const seen = new Set();
+        for (const r of rows) {
+            const next = buildEntry(r, nowMs, todayStr);
+            seen.add(next.deviceId);
+            const prev = cache.get(next.deviceId);
+            if (prev && prev.hash === next.hash) continue;
+            next.version = version;
+            cache.set(next.deviceId, next);
+            removed.delete(next.deviceId);
+        }
+
+        for (const [id, entry] of cache) {
+            if (!seen.has(id)) {
+                cache.delete(id);
+                removed.set(id, { userId: entry.userId, version });
+            }
+        }
+        for (const [id, t] of removed) {
+            if (version - t.version > TOMBSTONE_TTL_MS) removed.delete(id);
+        }
+
+        currentVersion = version;
+        lastTickAt = nowStr;
+
+        for (const fn of tickListeners) {
+            try {
+                fn();
+            } catch (e) {
+                console.error("live tick listener error:", e.message);
+            }
+        }
+    } catch (err) {
+        console.error("live data poll error:", err.message);
+    } finally {
+        running = false;
+        readyResolve();
+    }
+};
+
+const loop = async () => {
+    await tick();
+    timer = setTimeout(loop, INTERVAL_MS);
+};
+
+export const startLiveDataPoller = () => {
+    if (timer) return;
+    console.log(`✅ Live data poller started (every ${INTERVAL_MS / 1000}s)`);
+    loop();
+};
+
+export const stopLiveDataPoller = () => {
+    clearTimeout(timer);
+    timer = null;
+};
+
+// ---------------------------------------------------------------- read API
+
+/** userIds: array of allowed CentralUserIds, or null for everything */
+export const makeScopeFilter = (userIds) => {
+    if (!userIds) return () => true;
+    const allowed = new Set(userIds.map(normId));
+    return (entry) => !!entry.userId && allowed.has(entry.userId);
+};
+
+/**
+ * Full snapshot, or only changes after `since` (a version returned earlier).
+ * If `since` is too old / from before a restart, a full snapshot is returned (full: true).
+ */
+export const getLiveData = async ({ userIds = null, since = null } = {}) => {
+    await ready;
+    const inScope = makeScopeFilter(userIds);
+    const nowMs = strToMs(getNowIstStr());
+    const sinceNum = Number(since);
+    // Removed devices are remembered for TOMBSTONE_TTL_MS, so a delta is only
+    // trustworthy inside that window and within this server process.
+    const full =
+        !since ||
+        !Number.isFinite(sinceNum) ||
+        sinceNum < BOOT_TIME ||
+        currentVersion - sinceNum > TOMBSTONE_TTL_MS;
+
+    const devices = [];
+    for (const entry of cache.values()) {
+        if (!inScope(entry)) continue;
+        if (full || entry.version > sinceNum) devices.push(render(entry, nowMs));
+    }
+
+    const removedIds = full
+        ? []
+        : [...removed.entries()]
+              .filter(([, t]) => t.version > sinceNum && inScope(t))
+              .map(([id]) => id);
+
+    return {
+        full,
+        version: currentVersion,
+        updated_at: lastTickAt,
+        interval_seconds: INTERVAL_MS / 1000,
+        count: devices.length,
+        devices,
+        removed: removedIds,
+    };
+};
+
+
+/** Run `fn` after every successful refresh. Returns an unsubscribe function. */
+export const onLiveTick = (fn) => {
+    tickListeners.add(fn);
+    return () => tickListeners.delete(fn);
+};
+
+export const LIVE_INTERVAL_MS = INTERVAL_MS;

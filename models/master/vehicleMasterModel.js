@@ -24,6 +24,8 @@ export const master_vehicle = sequelize.define(
     vehicle_colour: { type: DataTypes.STRING(50), allowNull: true },
     reg_date: { type: DataTypes.DATEONLY, allowNull: false },
     rto_code: { type: DataTypes.STRING(10), allowNull: true },
+    /* State_Master.StateId (column added by sql/device/add-vehicle-master-state.sql) */
+    fk_state_id: { type: DataTypes.INTEGER, allowNull: true },
     is_commercial: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 
     /* Owner details */
