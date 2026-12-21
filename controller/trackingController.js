@@ -121,7 +121,7 @@ export const getLiveVehicles = async (req, res) => {
 
         const rows = await sequelize.query(
             `SELECT cd.id AS device_id,
-                    cd.vehicle_no,
+                    COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), fit.vehicle_no) AS vehicle_no,
                     cd.device_imei,
                     cd.device_uid,
                     cd.fk_vehicle_type,
@@ -150,8 +150,16 @@ export const getLiveVehicles = async (req, res) => {
              FROM customer_device cd
              LEFT JOIN tbl_last_eventdata le ON cd.id = le.fk_device_id
              LEFT JOIN customer_device_meta_data md ON cd.id = md.fk_device_id
+             OUTER APPLY (
+                 -- vehicle no. from the device's latest fitment/activation, used when customer_device has none
+                 SELECT TOP (1) ar.vehicle_no
+                 FROM portal_device_master pdm
+                 JOIN device_activation_request ar ON ar.fk_device_id = pdm.device_id
+                 WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL
+                 ORDER BY ar.id DESC
+             ) fit
              ${whereClause}
-             ORDER BY cd.vehicle_no ASC, cd.id ASC`,
+             ORDER BY vehicle_no ASC, cd.id ASC`,
             { replacements, type: QueryTypes.SELECT }
         );
 

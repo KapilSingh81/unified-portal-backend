@@ -128,14 +128,20 @@ const LIVE_SQL = `
 SELECT cd.id                                         AS device_id,
        cd.CentralUserId                              AS user_id,
        cd.device_uid, cd.device_imei, cd.fk_device_type, cd.fk_vehicle_type,
-       cd.vehicle_no, cd.sim_phone_number,
+       COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), fit.vehicle_no) AS vehicle_no, cd.sim_phone_number,
        CONVERT(varchar(10), cd.installation_on, 120) AS installation_on,
 
        CONVERT(varchar(19), le.time_stamp, 120)      AS last_time,
        CONVERT(varchar(19), le.gps_time_stamp, 120)  AS gps_time,
-       le.gps_status, le.latitude, le.longitude, le.heading, le.speed,
-       le.di1, le.di2, le.di3, le.do1, le.do2, le.do3,
-       le.temp_1, le.temp_2, le.epc, le.epv, le.ipv,
+       le.gps_status, le.latitude, le.longitude, le.location, le.heading, le.speed,
+       le.sat_count, le.altitude, le.pdop, le.hdop, le.vdop, le.operator_name, le.vendor_code,
+       le.oil, le.di1, le.di2, le.di3, le.di4, le.di5, le.di6,
+       le.do1, le.do2, le.do3, le.do4, le.do5, le.do6,
+       le.al1, le.al2, le.al3, le.al4,
+       le.epc, le.epv, le.ipv, le.sos, le.tampor,
+       le.temp_1, le.temp_2, le.temp_3, le.temp_4,
+       le.harsh_b, le.hasrh_a, le.sharp_turn, le.packet_type, le.bitflag, le.start_stop_status,
+       le.enable_parking AS le_enable_parking, le.fw_version, le.client_socket,
        le.server_socket, le.day_distance, le.soft_odometer, le.odometer,
 
        ls.status                                     AS ls_status,
@@ -157,8 +163,25 @@ FROM customer_device cd
 LEFT JOIN tbl_last_eventdata        le ON le.fk_device_id = cd.id
 LEFT JOIN tbl_last_status_eventdata ls ON ls.fk_device_id = cd.id
 LEFT JOIN customer_device_meta_data md ON md.fk_device_id = cd.id
-LEFT JOIN customer_device_validity  v  ON v.fk_device_id  = cd.id
-ORDER BY cd.vehicle_no ASC, cd.id ASC`;
+OUTER APPLY (
+    -- validity is saved against portal_device_master.device_id by activation/recharge (fitmentService)
+    SELECT TOP (1) cv.*
+    FROM portal_device_master pdm
+    JOIN customer_device_validity cv ON cv.fk_device_id = pdm.device_id
+    WHERE pdm.imei = cd.device_imei
+    ORDER BY cv.id DESC
+) v
+OUTER APPLY (
+    -- vehicle no. from the device's latest fitment/activation, used when customer_device has none
+    SELECT TOP (1) ar.vehicle_no
+    FROM portal_device_master pdm
+    JOIN device_activation_request ar ON ar.fk_device_id = pdm.device_id
+    WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL
+    ORDER BY ar.id DESC
+) fit
+-- a device is listed only once it has a recharge date (activated/recharged)
+WHERE v.next_recharge_date IS NOT NULL
+ORDER BY vehicle_no ASC, cd.id ASC`;
 
 const T = (s) => (s ? s.replace(" ", "T") : null); // "yyyy-mm-dd hh:mm:ss" -> "yyyy-mm-ddThh:mm:ss"
 const D = (s) => (s ? `${s}T00:00:00` : null);
@@ -211,14 +234,53 @@ const buildEntry = (r, nowMs, todayStr) => {
                   Longitude: num(r.longitude),
                   Heading: num(r.heading),
                   Speed: num(r.speed),
-                  DO1: num(r.do1),
-                  DO2: num(r.do2),
-                  DO3: num(r.do3),
-                  Temp1: num(r.temp_1),
-                  Temp2: num(r.temp_2),
+                  Location: r.location || null,
+                  SatCount: numOrNull(r.sat_count),
+                  Altitude: numOrNull(r.altitude),
+                  Pdop: numOrNull(r.pdop),
+                  Hdop: numOrNull(r.hdop),
+                  Vdop: numOrNull(r.vdop),
+                  OperatorName: r.operator_name || null,
+                  VendorCode: r.vendor_code || null,
+                  // digital inputs (di1 = ignition/ACC on most devices) and outputs, as in tbl_last_eventdata
+                  DI1: numOrNull(r.di1),
+                  DI2: numOrNull(r.di2),
+                  DI3: numOrNull(r.di3),
+                  DI4: numOrNull(r.di4),
+                  DI5: numOrNull(r.di5),
+                  DI6: numOrNull(r.di6),
+                  DO1: numOrNull(r.do1),
+                  DO2: numOrNull(r.do2),
+                  DO3: numOrNull(r.do3),
+                  DO4: numOrNull(r.do4),
+                  DO5: numOrNull(r.do5),
+                  DO6: numOrNull(r.do6),
+                  // analog inputs
+                  AL1: numOrNull(r.al1),
+                  AL2: numOrNull(r.al2),
+                  AL3: numOrNull(r.al3),
+                  AL4: numOrNull(r.al4),
+                  Oil: numOrNull(r.oil),
+                  Temp1: numOrNull(r.temp_1),
+                  Temp2: numOrNull(r.temp_2),
+                  Temp3: numOrNull(r.temp_3),
+                  Temp4: numOrNull(r.temp_4),
                   EPC: num(r.epc),
                   EPV: num(r.epv),
                   IPV: num(r.ipv),
+                  SOS: numOrNull(r.sos),
+                  Tamper: numOrNull(r.tampor), // column is spelled "tampor"
+                  HarshBraking: numOrNull(r.harsh_b),
+                  HarshAcceleration: numOrNull(r.hasrh_a), // column is spelled "hasrh_a"
+                  SharpTurn: numOrNull(r.sharp_turn),
+                  PacketType: numOrNull(r.packet_type),
+                  BitFlag: numOrNull(r.bitflag),
+                  StartStopStatus: numOrNull(r.start_stop_status),
+                  EnableParking: numOrNull(r.le_enable_parking),
+                  Odometer: numOrNull(r.odometer),
+                  SoftOdometer: numOrNull(r.soft_odometer),
+                  FwVersion: r.fw_version || null,
+                  ClientSocket: r.client_socket || null,
                   ServerSocket: r.server_socket || null,
                   DayDistance: num(r.day_distance),
                   GpsTimestamp: T(isoOrNull(r.gps_time) || lastTime),
