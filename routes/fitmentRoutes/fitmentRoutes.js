@@ -5,7 +5,7 @@ import * as controller from "../../controller/fitmentController/fitmentControlle
 
 const router = Router();
 router.use(...portalAuth);
-const requireFitment = (flag) => requireMenuPermission(["/portal/fitment/records"], flag, "Fitment Section");
+const requireFitment = (flag) => requireMenuPermission(["/portal/fitment/records"], flag);
 router.post("/List", requireFitment(), controller.ListFitments);
 router.post("/LookupDevice", requireFitment("can_add"), controller.LookupDevice);
 router.post("/Save", requireFitment("can_add"), controller.SaveFitment);

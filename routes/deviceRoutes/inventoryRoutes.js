@@ -201,7 +201,7 @@ router.post("/TransferAvailableInventory", checkMenuAccess("Inventory", "can_edi
  *         description: A device is outside scope or its assignment changed
  */
 router.post("/DelinkAssignedInventory",
-  requireMenuPermission(["/portal/inventory/stock"], "can_edit", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/stock"], "can_edit"),
   ctrl.DelinkAssignedInventory);
 
 export default router;

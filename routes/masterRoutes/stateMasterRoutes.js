@@ -94,7 +94,7 @@ router.post("/AddState", requireMenuPermission(["/portal/fitment/states", "/port
  *       409:
  *         description: State already exists
  */
-router.post("/UpdateState", requireMenuPermission(["/portal/fitment/states"], "can_edit", "Fitment Section"), ctrl.UpdateState);
+router.post("/UpdateState", requireMenuPermission(["/portal/fitment/states"], "can_edit"), ctrl.UpdateState);
 
 /**
  * @swagger

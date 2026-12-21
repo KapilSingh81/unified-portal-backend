@@ -127,10 +127,10 @@ router.post("/AddDeviceSubCategoryData", ctrl.AddDeviceSubCategoryData);
  *       409:
  *         description: Device subcategory already exists
  */
-router.post("/UpdateDeviceSubCategoryData", requireMenuPermission(["/portal/inventory/products"], "can_edit", "Inventory Section"), ctrl.UpdateDeviceSubCategoryData);
+router.post("/UpdateDeviceSubCategoryData", requireMenuPermission(["/portal/inventory/products"], "can_edit"), ctrl.UpdateDeviceSubCategoryData);
 
 router.post("/DeleteDeviceSubCategoryData",
-  requireMenuPermission(["/portal/inventory/products"], "can_delete", "Inventory Section"),
+  requireMenuPermission(["/portal/inventory/products"], "can_delete"),
   ctrl.DeleteDeviceSubCategoryData);
 
 export default router;

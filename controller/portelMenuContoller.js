@@ -185,12 +185,14 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
         })
         : [];
 
-    if (modules[0].name === 'Inventory Section') {
-        const order = new Map([
-            'Upload Device', 'Devices', 'Inventory', 'Backend Master', 'Product Type Master',
-            'Product Master', 'Device Make Master', 'Device Make Model Master', 'Sim Profile Master',
-        ].map((name, index) => [name, index]));
-        menus.sort((a, b) => (order.get(a.name) ?? order.size) - (order.get(b.name) ?? order.size));
+    // Fallback order (when display_order is not set), keyed by URL so renaming a module/menu never breaks it.
+    const urlOrder = new Map([
+        '/portal/inventory/upload', '/portal/inventory/devices', '/portal/inventory/stock',
+        '/portal/inventory/backends', '/portal/inventory/product-types', '/portal/inventory/products',
+        '/portal/inventory/device-makes', '/portal/inventory/device-models', '/portal/inventory/sim-profiles',
+    ].map((url, index) => [url, index]));
+    if (menus.some((m) => urlOrder.has(m.url))) {
+        menus.sort((a, b) => (urlOrder.get(a.url) ?? urlOrder.size) - (urlOrder.get(b.url) ?? urlOrder.size));
     }
 
     menus.sort(byDisplayOrder);
@@ -198,8 +200,11 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
     const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
 
-    const requireExplicitEditAndDelete = !isAdmin && ['Inventory Section', 'Fitment Section'].includes(modules[0].name);
-    const visibleMenus = isAdmin ? menus : menus.filter(m => canShowDriverMenu(m, effective));
+    // Modules whose pages need explicit edit/delete grants, identified by menu URL (not by renameable name).
+    const strictUrlPrefixes = ['/portal/inventory/', '/portal/fitment/'];
+    const requireExplicitEditAndDelete = !isAdmin
+        && menus.some((m) => strictUrlPrefixes.some((prefix) => m.url?.startsWith(prefix)));
+    const visibleMenus = isAdmin ? menus : menus.filter((m) => canShowDriverMenu(m, effective));
     const { rootsByModule, toItem } = buildModuleMenuTree(visibleMenus, effective, grantFullAccess, requireExplicitEditAndDelete);
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
@@ -239,9 +244,24 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
 
 const MyMenus = async (req, res) => {
     try {
-        const moduleId = req.query.module_id || req.params.module_id || null;
+        let moduleId = req.query.module_id || req.params.module_id || null;
         if (moduleId && !isUuid(moduleId)) {
             return ResponseService.badRequest(res, 'Valid module id is required');
+        }
+        // ?route=/portal/... resolves the module from the page URL, so the frontend never depends on module names.
+        const route = typeof req.query.route === 'string' ? req.query.route.split(/[?#]/)[0] : '';
+        if (!moduleId && route) {
+            const menu = await menuModel.findOne({
+                where: { url: route, status: true, is_deleted: false },
+                include: [{
+                    model: moduleModel, as: 'module', attributes: [], required: true,
+                    where: { status: true, is_deleted: false },
+                }],
+                attributes: ['module_id'],
+                raw: true,
+            });
+            if (!menu) return ResponseService.notFound(res, 'Menu not found');
+            moduleId = menu.module_id;
         }
         const result = await buildUserMenus(req.userId, req.roleId, moduleId);
         if (!result) return ResponseService.notFound(res, 'Role not found');
