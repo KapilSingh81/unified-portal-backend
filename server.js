@@ -33,7 +33,28 @@ const app = express();
 // Fitment sends up to 5 base64 JPEGs (3 MB each); the 100 KB default rejects them with 413.
 app.use(express.json({ limit: "25mb" }));
 app.use(cors());
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// Swagger search box: filters by path, method, summary or tag. Browser Ctrl+F cannot match a full
+// path because Swagger UI puts an invisible zero-width space before every "/" it displays.
+const swaggerSearch = () => ({
+    fn: {
+        opsFilter: (taggedOps, phrase) => {
+            const q = String(phrase || "").trim().toLowerCase();
+            if (!q) return taggedOps;
+            return taggedOps
+                .map((tagObj, tag) => {
+                    if (String(tag).toLowerCase().includes(q)) return tagObj;
+                    const ops = tagObj.get("operations").filter((op) =>
+                        [op.get("path"), op.get("method"), op.getIn(["operation", "summary"])]
+                            .join(" ").toLowerCase().includes(q));
+                    return ops.size ? tagObj.set("operations", ops) : null;
+                })
+                .filter((tagObj) => tagObj !== null);
+        },
+    },
+});
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+    swaggerOptions: { filter: true, plugins: [swaggerSearch], docExpansion: "list" },
+}));
 
 app.get("/", (req, res) => res.send("Api is working"));
 app.use('/api/company', companyRouter);
