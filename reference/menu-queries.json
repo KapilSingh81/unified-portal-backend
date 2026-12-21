@@ -382,5 +382,197 @@
         "query": "-- After API authorization, delete dependent rows first in one transaction.\nDELETE FROM dbo.device_activation_request_status WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.device_activation_request WHERE id=@ar_id;"
       }
     ]
+  },
+  {
+    "id": "add-location",
+    "name": "Add Location",
+    "events": [
+      {
+        "title": "Stop Type dropdown",
+        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;"
+      },
+      {
+        "title": "Load Grid (Search, Filters & Pagination)",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 1000).\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\n-- Optional filters: @stop_type_ids (one id or comma list), @fk_state_id, @fk_district_id, @is_google_point.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_location_master l\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point);\n\nSELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point)\nORDER BY l.location_name, l.pk_location_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Location dropdown (by Stop Type)",
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@fk_stop_type_id IS NULL OR fk_stop_type_id = @fk_stop_type_id)\nORDER BY location_name;"
+      },
+      {
+        "title": "Load Location for Edit",
+        "query": "SELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0 AND l.pk_location_id = @pk_location_id;"
+      },
+      {
+        "title": "Create Location",
+        "query": "-- Validation: name and stop type required; latitude/longitude in range and not 0.\n-- Stop type must be global or of this company; district must belong to the selected state.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n           AND location_name = @location_name AND latitude = @latitude AND longitude = @longitude)\n  THROW 50409, 'This location already exists', 1;\n\nINSERT INTO dbo.route_location_master (\n  company_id, user_id, location_no, location_name, location_name_alt, latitude, longitude,\n  fk_stop_type_id, fk_state_id, fk_district_id, is_google_point, capture_address, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @location_no, @location_name, @location_name_alt, @latitude, @longitude,\n  @fk_stop_type_id, @fk_state_id, @fk_district_id, @is_google_point, @capture_address, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_location_id;"
+      },
+      {
+        "title": "Update Location",
+        "query": "-- Same validation and duplicate check as Create, excluding this row (pk_location_id <> @pk_location_id).\nUPDATE dbo.route_location_master SET\n  location_no = @location_no, location_name = @location_name, location_name_alt = @location_name_alt,\n  latitude = @latitude, longitude = @longitude, fk_stop_type_id = @fk_stop_type_id,\n  fk_state_id = @fk_state_id, fk_district_id = @fk_district_id,\n  is_google_point = @is_google_point, capture_address = @capture_address, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+      },
+      {
+        "title": "Update Map Point (Lat/Lon)",
+        "query": "UPDATE dbo.route_location_master SET\n  latitude = @latitude, longitude = @longitude, capture_address = @capture_address,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+      },
+      {
+        "title": "Delete Location (Soft Delete)",
+        "query": "-- Blocked while the location is mapped to a live route or has a live geo-fence.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_mapping m JOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\n           WHERE m.fk_location_id = @pk_location_id AND r.is_deleted = 0)\n  THROW 50409, 'Location is mapped to a route. Remove it from the route first', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE fk_location_id = @pk_location_id AND is_deleted = 0)\n  THROW 50409, 'Location has a geo-fence. Delete the geo-fence first', 1;\n\nUPDATE dbo.route_location_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+      }
+    ]
+  },
+  {
+    "id": "mapping-route-with-stops",
+    "name": "Mapping Route with Stops",
+    "events": [
+      {
+        "title": "Stop dropdown",
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY location_name;"
+      },
+      {
+        "title": "Load Route Details Grid",
+        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Create Route with Stops",
+        "query": "-- @direction is BOTH, UP or DOWN. @stops = ordered list [{fk_location_id, scheduled_km}], at least 2.\n-- The API expands the list into rows (see note below) and runs everything in one transaction.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (company_id, user_id, route_no, route_name, scheduled_km, no_of_stops, direction,\n  is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, UPPER(@route_no), @route_name, @scheduled_km, @no_of_stops, @direction,\n  1, @actor_id, SYSDATETIMEOFFSET(), 0);\nDECLARE @route_id int = SCOPE_IDENTITY();\n\n-- One row per expanded stop:\n--   UP   : given order, direction_sn 1, label 'first-last'\n--   DOWN : given order, direction_sn 2, label 'first-last'\n--   BOTH : UP rows + reversed list as direction_sn 2, label 'last-first', km = total - km\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;"
+      },
+      {
+        "title": "Load Route for Edit",
+        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km, no_of_stops, COALESCE(direction, 'BOTH') AS direction, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\n-- Stops as entered: the UP leg (DOWN leg for DOWN-only routes).\nSELECT m.*, l.location_name, l.latitude, l.longitude\nFROM dbo.route_stop_mapping m\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE m.fk_route_id = @pk_route_id AND m.direction_sn = CASE WHEN @direction = 'DOWN' THEN 2 ELSE 1 END\nORDER BY m.sequence_no;"
+      },
+      {
+        "title": "Update Route with Stops",
+        "query": "-- Same validation as Create; route number must not clash with another live route.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, scheduled_km = @scheduled_km,\n  no_of_stops = @no_of_stops, direction = @direction, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nDELETE FROM dbo.route_stop_mapping WHERE fk_route_id = @pk_route_id;\n-- Re-insert the expanded stop rows exactly as in Create.\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@pk_route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;"
+      },
+      {
+        "title": "Show Stop On Map (stops of one direction)",
+        "query": "-- @direction_sn: 1 = UP, 2 = DOWN. The API adds distance_from_prev_km (haversine) and total_distance_km.\nSELECT m.*, l.location_name, l.latitude, l.longitude, r.route_name\nFROM dbo.route_stop_mapping m\nJOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0\n  AND m.fk_route_id = @pk_route_id AND m.direction_sn = @direction_sn\nORDER BY m.sequence_no;"
+      },
+      {
+        "title": "All Routes with Stops (map view)",
+        "query": "SELECT r.pk_route_id, r.route_no, r.route_name, r.route_color,\n       m.sequence_no, m.fk_location_id, l.location_name, l.latitude, l.longitude\nFROM dbo.route_master r\nLEFT JOIN dbo.route_stop_mapping m ON m.fk_route_id = r.pk_route_id AND m.direction_sn = 1\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0 AND r.is_active = 1\nORDER BY r.route_name, m.sequence_no;"
+      }
+    ]
+  },
+  {
+    "id": "add-geo-fence",
+    "name": "Add Geo Fence",
+    "events": [
+      {
+        "title": "Stop dropdown",
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@searchText = N'' OR location_name LIKE @pattern)\nORDER BY location_name;"
+      },
+      {
+        "title": "Load Grid (Search & Pagination)",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_geofence_master g\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active);\n\nSELECT g.*, l.location_name\nFROM dbo.route_geofence_master g\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = g.fk_location_id\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active)\nORDER BY g.geofence_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Load Geo Fence for Edit",
+        "query": "SELECT *\nFROM dbo.route_geofence_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;"
+      },
+      {
+        "title": "Create Geo Fence",
+        "query": "-- @corners = 'lat lon,lat lon,...' (at least 3 distinct points, max 500). The API closes the ring.\n-- @latitude/@longitude = polygon centroid when not sent. Geo-fence name is unique per customer.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND geofence_name = @geofence_name)\n  THROW 50409, 'Geo fence name already exists', 1;\n\nINSERT INTO dbo.route_geofence_master (company_id, user_id, fk_location_id, geofence_name, latitude, longitude,\n  radius, corners, is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_location_id, @geofence_name, @latitude, @longitude,\n  @radius, @corners, @is_active, @actor_id, SYSDATETIMEOFFSET(), 0);\n\n-- The polygon is also copied to the stop (old Stop_Master.Corners).\nUPDATE dbo.route_location_master SET corners = @corners, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;"
+      },
+      {
+        "title": "Update Geo Fence",
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- If the fence moved to another stop, clear the copied polygon on the old stop.\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @old_fk_location_id AND @old_fk_location_id <> @fk_location_id AND corners = @old_corners;\n\nUPDATE dbo.route_geofence_master SET\n  fk_location_id = @fk_location_id, geofence_name = @geofence_name, latitude = @latitude, longitude = @longitude,\n  radius = @radius, corners = @corners, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = CASE WHEN @is_active = 1 THEN @corners END,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;"
+      },
+      {
+        "title": "Delete Geo Fence (Soft Delete)",
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_geofence_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id AND corners = @corners;\nCOMMIT TRANSACTION;"
+      }
+    ]
+  },
+  {
+    "id": "route-master",
+    "name": "Route Master",
+    "events": [
+      {
+        "title": "Load Grid (Search & Pagination)",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active);\n\nSELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active)\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Route dropdown",
+        "query": "SELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;"
+      },
+      {
+        "title": "Load Route for Edit",
+        "query": "SELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;"
+      },
+      {
+        "title": "Create Route",
+        "query": "-- Required: route_no, route_name, route_group_no, origin, depot, destination, via,\n-- origin_to_depot, depot_to_origin, route_color, scheduled_km. route_no is upper-cased.\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (\n  company_id, user_id, route_no, route_name, route_group_no, grade, origin, depot, destination, via,\n  night_halt, origin_to_depot, depot_to_origin, route_color, scheduled_km, round_trip, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, UPPER(@route_no), @route_name, @route_group_no, @grade, @origin, @depot, @destination, @via,\n  @night_halt, @origin_to_depot, @depot_to_origin, @route_color, @scheduled_km, @round_trip, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_route_id;"
+      },
+      {
+        "title": "Update Route",
+        "query": "-- Same validation as Create; route number must not clash with another live route (pk_route_id <> @pk_route_id).\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, route_group_no = @route_group_no, grade = @grade,\n  origin = @origin, depot = @depot, destination = @destination, via = @via, night_halt = @night_halt,\n  origin_to_depot = @origin_to_depot, depot_to_origin = @depot_to_origin, route_color = @route_color,\n  scheduled_km = @scheduled_km, round_trip = @round_trip, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;"
+      },
+      {
+        "title": "Delete Route (Soft Delete)",
+        "query": "-- The route fence is soft-deleted too; stop mapping rows are kept for history.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nUPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE fk_route_id = @pk_route_id AND is_deleted = 0;\nCOMMIT TRANSACTION;"
+      }
+    ]
+  },
+  {
+    "id": "route-fencing",
+    "name": "Route Fencing",
+    "events": [
+      {
+        "title": "Route dropdown",
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;"
+      },
+      {
+        "title": "Load Grid (Search & Pagination)",
+        "query": "-- Grid columns: Route No., Route Name, Route Color, Fencing Data.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT f.*, r.route_no, r.route_name, r.route_color\nFROM dbo.route_fencing_master f\nJOIN dbo.route_master r ON r.pk_route_id = f.fk_route_id AND r.is_deleted = 0\nWHERE f.company_id = @company_id AND f.user_id = @customer_id AND f.is_deleted = 0\n  AND (@fk_route_id IS NULL OR f.fk_route_id = @fk_route_id)\n  AND (@is_active IS NULL OR f.is_active = @is_active)\n  AND (@searchText = N'' OR r.route_no LIKE @pattern OR r.route_name LIKE @pattern)\nORDER BY r.route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Load Route Fence for Edit",
+        "query": "SELECT *\nFROM dbo.route_fencing_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+      },
+      {
+        "title": "Create Route Fence",
+        "query": "-- @fencing_data = 'lat lon,lat lon,...' polyline (2 to 5000 points). One live fence per route.\nIF NOT EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n               AND is_deleted = 0 AND pk_route_id = @fk_route_id)\n  THROW 50400, 'Invalid Route', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_fencing_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND fk_route_id = @fk_route_id)\n  THROW 50409, 'This route already has a fence. Edit the existing fence instead', 1;\n\nINSERT INTO dbo.route_fencing_master (company_id, user_id, fk_route_id, fence_name, fencing_data, is_active,\n  CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_route_id, @fence_name, @fencing_data, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0);\nSELECT SCOPE_IDENTITY() AS pk_route_fence_id;"
+      },
+      {
+        "title": "Update Route Fence",
+        "query": "-- Same checks as Create, excluding this fence (pk_route_fence_id <> @pk_route_fence_id).\nUPDATE dbo.route_fencing_master SET\n  fk_route_id = @fk_route_id, fence_name = @fence_name, fencing_data = @fencing_data, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+      },
+      {
+        "title": "Delete Route Fence (Soft Delete)",
+        "query": "UPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+      }
+    ]
+  },
+  {
+    "id": "stop-type-master",
+    "name": "Stop Type Master",
+    "events": [
+      {
+        "title": "Load Grid (Search & Pagination)",
+        "query": "-- Global types (company_id NULL) plus the company's own. @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT t.pk_stop_type_id, t.company_id, t.stop_type_name, t.is_active, t.CreatedDate, t.UpdatedDate,\n       CASE WHEN t.company_id IS NULL THEN 1 ELSE 0 END AS is_global,\n       (SELECT COUNT(*) FROM dbo.route_location_master l\n        WHERE l.fk_stop_type_id = t.pk_stop_type_id AND l.company_id = @company_id AND l.is_deleted = 0) AS location_count\nFROM dbo.route_stop_type_master t\nWHERE t.is_deleted = 0 AND (t.company_id IS NULL OR t.company_id = @company_id)\n  AND (@searchText = N'' OR t.stop_type_name LIKE @pattern)\n  AND (@is_active IS NULL OR t.is_active = @is_active)\nORDER BY t.stop_type_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+      },
+      {
+        "title": "Stop Type dropdown (Add Location)",
+        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;"
+      },
+      {
+        "title": "Load Stop Type for Edit",
+        "query": "SELECT *\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND (company_id IS NULL OR company_id = @company_id) AND pk_stop_type_id = @pk_stop_type_id;"
+      },
+      {
+        "title": "Create Stop Type",
+        "query": "-- Admin only. @company_id = NULL only when a super admin sends is_global = true.\n-- Name is trimmed and must not exist among global + own company types.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_type_master WHERE is_deleted = 0\n           AND (company_id IS NULL OR company_id = @company_id) AND stop_type_name = @stop_type_name)\n  THROW 50409, 'Stop type already exists', 1;\n\nINSERT INTO dbo.route_stop_type_master (company_id, stop_type_name, is_active, is_deleted, CreatedBy, CreatedDate)\nVALUES (@type_company_id, @stop_type_name, @is_active, 0, @actor_id, SYSDATETIMEOFFSET());\nSELECT SCOPE_IDENTITY() AS pk_stop_type_id;"
+      },
+      {
+        "title": "Update Stop Type",
+        "query": "-- Admin edits own company types; global types only by super admin. Same duplicate check, excluding this row.\nUPDATE dbo.route_stop_type_master SET\n  stop_type_name = @stop_type_name, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));"
+      },
+      {
+        "title": "Delete Stop Type (Soft Delete)",
+        "query": "-- Blocked while any live location uses the type.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE fk_stop_type_id = @pk_stop_type_id AND is_deleted = 0)\n  THROW 50409, 'Stop type is used by locations. Change those locations first', 1;\n\nUPDATE dbo.route_stop_type_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));"
+      }
+    ]
   }
 ]

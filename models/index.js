@@ -8,6 +8,10 @@ import { parentUserMappingModel } from "./parentUserMappingModel.js";
 import { roleMenuMappingModel } from "./roleMenuMappingModel.js";
 import { rolePermissionMappingModel } from "./rolePermissionMappingModel.js";
 import { allLogModel } from "./allLogModel.js";
+import { route_stop_type_master, route_location_master } from "./master/routeLocationModel.js";
+import { route_geofence_master } from "./master/routeGeoFenceModel.js";
+import { route_master, route_stop_mapping } from "./master/routeMasterModel.js";
+import { route_fencing_master } from "./master/routeFencingModel.js";
 
 // MSSQL: multiple cascade paths error se bachne ke liye sab FK NO ACTION.
 const rel = (foreignKey, as) => ({ foreignKey, as, onDelete: "NO ACTION", onUpdate: "NO ACTION" });
@@ -45,6 +49,18 @@ rolePermissionMappingModel.belongsTo(roleModel, rel("role_id", "role"));
 menuModel.hasMany(rolePermissionMappingModel, rel("menu_id", "rolePermissions"));
 rolePermissionMappingModel.belongsTo(menuModel, rel("menu_id", "menu"));
 
+// Registration > Route masters (location, geo-fence, route, stop mapping, route fencing)
+route_stop_type_master.hasMany(route_location_master, rel("fk_stop_type_id", "locations"));
+route_location_master.belongsTo(route_stop_type_master, rel("fk_stop_type_id", "stopType"));
+route_location_master.hasMany(route_geofence_master, rel("fk_location_id", "geoFences"));
+route_geofence_master.belongsTo(route_location_master, rel("fk_location_id", "location"));
+route_master.hasMany(route_stop_mapping, rel("fk_route_id", "stops"));
+route_stop_mapping.belongsTo(route_master, rel("fk_route_id", "route"));
+route_location_master.hasMany(route_stop_mapping, rel("fk_location_id", "routeStops"));
+route_stop_mapping.belongsTo(route_location_master, rel("fk_location_id", "location"));
+route_master.hasMany(route_fencing_master, rel("fk_route_id", "fences"));
+route_fencing_master.belongsTo(route_master, rel("fk_route_id", "route"));
+
 export {
     companyModel,
     moduleModel,
@@ -79,6 +95,10 @@ export * from "./master/simProfileMasterModel.js";
 export * from "./master/lookupMasterModel.js";
 export * from "./master/vehicleMasterModel.js";
 export * from "./master/vahanRcLookupModel.js";
+export * from "./master/routeLocationModel.js";
+export * from "./master/routeGeoFenceModel.js";
+export * from "./master/routeMasterModel.js";
+export * from "./master/routeFencingModel.js";
 
 export * from "./device/portalDeviceModel.js";
 export * from "./device/deviceUploadModel.js";

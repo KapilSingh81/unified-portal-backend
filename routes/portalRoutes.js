@@ -17,6 +17,11 @@ import deviceMakeMasterRoutes from "./masterRoutes/deviceMakeMasterRoutes.js";
 import deviceMakeModelMasterRoutes from "./masterRoutes/deviceMakeModelMasterRoutes.js";
 import simProfileMasterRoutes from "./masterRoutes/simProfileMasterRoutes.js";
 import vehicleMasterRoutes from "./masterRoutes/vehicleMasterRoutes.js";
+import routeLocationRoutes from "./masterRoutes/routeLocationRoutes.js";
+import routeGeoFenceRoutes from "./masterRoutes/routeGeoFenceRoutes.js";
+import routeMasterRoutes from "./masterRoutes/routeMasterRoutes.js";
+import routeFencingRoutes from "./masterRoutes/routeFencingRoutes.js";
+import routeStopTypeRoutes from "./masterRoutes/routeStopTypeRoutes.js";
 
 /* Plan Routes */
 import planCategoryRoutes from "./planRoutes/planCategoryRoutes.js";
@@ -67,6 +72,13 @@ portalRouter.use("/DeviceMakeMaster", deviceMakeMasterRoutes);
 portalRouter.use("/DeviceMakeModel", deviceMakeModelMasterRoutes);
 portalRouter.use("/MasterSimProfile", simProfileMasterRoutes);
 portalRouter.use("/VehicleMaster", vehicleMasterRoutes);
+
+/* Registration > Route masters */
+portalRouter.use("/RouteLocation", routeLocationRoutes);
+portalRouter.use("/RouteGeoFence", routeGeoFenceRoutes);
+portalRouter.use("/RouteMaster", routeMasterRoutes);
+portalRouter.use("/RouteFencing", routeFencingRoutes);
+portalRouter.use("/RouteStopType", routeStopTypeRoutes);
 
 /* Plans */
 portalRouter.use("/DevicePlan", planCategoryRoutes);
