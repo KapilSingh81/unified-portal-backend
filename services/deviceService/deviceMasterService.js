@@ -356,7 +356,17 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
   return {
     status: 201,
     message: `Inserted ${createdDevices.length} records`,
-    data: { insertedCount: createdDevices.length },
+    data: {
+      insertedCount: createdDevices.length,
+      // Saved excel rows: the frontend registers these IMEIs on the communication server.
+      devices: createdDevices.map((d) => ({
+        device_id: d.device_id,
+        uid: d.uid,
+        imei: d.imei,
+        iccid: d.iccid,
+        ref_no: d.ref_no,
+      })),
+    },
   };
 };
 
