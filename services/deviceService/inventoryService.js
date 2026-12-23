@@ -6,6 +6,11 @@ import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { linkDeviceWithCustomer } from "../../utils/portalHelpers.js";
 import { INVENTORY_REPORT } from "../../models/device/inventoryDashboardDto.js";
 
+// Stage depends on who is looking: a device held by the viewer is Available to them, even when a parent
+// assigned it. It is Assigned once it is with someone else (:viewerId = logged-in user).
+const AVAILABLE_SQL = "(d.assigned_by_user_id IS NULL OR d.user_id = :viewerId)";
+const ASSIGNED_SQL = "(d.assigned_by_user_id IS NOT NULL AND (d.user_id IS NULL OR d.user_id <> :viewerId))";
+
 export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false } = {}) => {
   const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
   if (!allowedIds) {
@@ -13,7 +18,7 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
   }
 
   const filters = ["d.is_deleted = 0", "d.is_active = 1"];
-  const replacements = {};
+  const replacements = { viewerId: actor.userId };
   if (!actor.isSuperAdmin) {
     filters.push("d.company_id = :companyId");
     replacements.companyId = actor.companyId;
@@ -32,8 +37,8 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
   const baseWhere = filters.join(" AND ");
   const [summary] = await sequelize.query(
     `SELECT COUNT(*) AS total,
-            SUM(CASE WHEN d.assigned_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS assigned,
-            SUM(CASE WHEN d.assigned_by_user_id IS NULL THEN 1 ELSE 0 END) AS unassigned
+            SUM(CASE WHEN ${ASSIGNED_SQL} THEN 1 ELSE 0 END) AS assigned,
+            SUM(CASE WHEN ${AVAILABLE_SQL} THEN 1 ELSE 0 END) AS unassigned
      FROM portal_device_master d
      WHERE ${baseWhere}`,
     { replacements, type: QueryTypes.SELECT }
@@ -41,8 +46,8 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
 
   const delinkScope = actor.isAdmin ? "" : " AND d.assigned_by_user_id IN (:userIds) AND d.user_id IN (:userIds)";
   const rowFilters = [...filters];
-  if (dto.ReportTypeId === INVENTORY_REPORT.ALLOCATED) rowFilters.push("d.assigned_by_user_id IS NOT NULL");
-  if (dto.ReportTypeId === INVENTORY_REPORT.UNALLOCATED) rowFilters.push("d.assigned_by_user_id IS NULL");
+  if (dto.ReportTypeId === INVENTORY_REPORT.ALLOCATED) rowFilters.push(ASSIGNED_SQL);
+  if (dto.ReportTypeId === INVENTORY_REPORT.UNALLOCATED) rowFilters.push(AVAILABLE_SQL);
 
   const search = String(dto.SearchTerm || "").trim();
   if (search) {
@@ -61,8 +66,8 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
   );
 
   const rows = await sequelize.query(
-    `SELECT d.*, CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
-            CAST(CASE WHEN d.assigned_by_user_id IS NOT NULL ${delinkScope} THEN 1 ELSE 0 END AS bit) AS can_delink,
+    `SELECT d.*, CASE WHEN ${AVAILABLE_SQL} THEN 'Available' ELSE 'Assigned' END AS device_stage,
+            CAST(CASE WHEN ${ASSIGNED_SQL} ${delinkScope} THEN 1 ELSE 0 END AS bit) AS can_delink,
             u.device_sno, u.activation_string, assignment.assigned_datetime AS assigned_at,
             s.first_sim, s.first_tsp, s.card_state, s.card_status, s.activated_date, s.valid_till_date, s.fk_integrator_code,
             si.integrator_name, c.name AS CompanyName,
@@ -150,17 +155,21 @@ export async function transferAvailableInventory({ deviceIds, toUserId } = {}, a
     const devices = await portal_device_master.findAll({
       where: {
         device_id: { [Op.in]: ids }, company_id: target.company_id, is_deleted: false, is_active: true,
-        assigned_by_user_id: null, ...(actor.isAdmin ? {} : { user_id: { [Op.in]: allowed } }),
+        // unassigned stock, or a device a parent assigned to the logged-in user
+        [Op.or]: [{ assigned_by_user_id: null }, { user_id: actor.userId }],
+        ...(actor.isAdmin ? {} : { user_id: { [Op.in]: allowed } }),
       },
+      raw: true,
       transaction,
     });
     if (devices.length !== ids.length || devices.some((device) => String(device.user_id).toLowerCase() === toUserId.toLowerCase())) {
       return { status: 409, message: "Select available devices and a different destination user" };
     }
     for (const device of devices) {
+      const previousAssigner = device.assigned_by_user_id ?? null;
       const [updated] = await portal_device_master.update({
         assigned_by_user_id: device.user_id, user_id: toUserId, updated_by: actor.userId, updated_date: new Date(),
-      }, { where: { device_id: device.device_id, user_id: device.user_id, assigned_by_user_id: null, is_active: true, is_deleted: false }, transaction });
+      }, { where: { device_id: device.device_id, user_id: device.user_id, assigned_by_user_id: previousAssigner, is_active: true, is_deleted: false }, transaction });
       if (updated !== 1) {
         const error = new Error("A selected device changed. Refresh the list and try again");
         error.status = 409;
@@ -172,6 +181,24 @@ export async function transferAvailableInventory({ deviceIds, toUserId } = {}, a
   });
 }
 
+/**
+ * The link that gave the device to the user it now returns to (e.g. SkyAdmin -> Sandeep, when Sandeep -> Ram is
+ * delinked), or null when it was that user's own stock. It is the link just before the current one.
+ */
+async function findReceivedLink(device, transaction) {
+  const [current, previous] = await cust_device_master.findAll({
+    where: { fk_device_id: device.device_id },
+    order: [["pk_assigned_id", "DESC"]],
+    limit: 2,
+    raw: true,
+    transaction,
+  });
+  const same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+  const holder = device.assigned_by_user_id;
+  if (!previous || !current.is_active || !same(current.fk_assigned_by_user_id, holder) || !same(current.fk_assigned_to_user_id, device.user_id)) return null;
+  if (!same(previous.fk_assigned_to_user_id, holder) || same(previous.fk_assigned_by_user_id, holder)) return null;
+  return previous;
+}
 
 export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
   if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 100 ||
@@ -204,9 +231,11 @@ export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
 
     const now = new Date();
     for (const device of devices) {
+      const received = await findReceivedLink(device, transaction);
       const [updated] = await portal_device_master.update({
         user_id: device.assigned_by_user_id,
-        assigned_by_user_id: null,
+        // keep the original assigner, so they can still see and delink the device
+        assigned_by_user_id: received?.fk_assigned_by_user_id ?? null,
         updated_by: actor.userId,
         updated_date: now,
       }, {
@@ -238,6 +267,19 @@ export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
         },
         transaction,
       });
+
+      if (received) {
+        await cust_device_master.create({
+          company_id: received.company_id,
+          fk_device_id: received.fk_device_id,
+          fk_assigned_by_user_id: received.fk_assigned_by_user_id,
+          fk_assigned_to_user_id: received.fk_assigned_to_user_id,
+          assigned_datetime: received.assigned_datetime,
+          created_by: actor.userId,
+          created_date: now,
+          is_active: true,
+        }, { transaction });
+      }
     }
 
     return { status: 200, message: "Selected devices moved to Available", data: { count: devices.length } };

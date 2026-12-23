@@ -59,13 +59,6 @@ export const moduleDDList = async (req, res) => {
     }
 };
 
-
-const isAdminRole = async (roleId) => {
-    if (!roleId) return false;
-    const role = await roleModel.findOne({ where: { id: roleId, is_deleted: false }, attributes: ['name'], raw: true });
-    return ADMIN_ROLES.includes((role?.name || '').trim().toLowerCase());
-};
-
 export const userDDList = async (req, res) => {
     try {
         const { company_id } = req.params;
@@ -77,21 +70,25 @@ export const userDDList = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Access denied', errors: 403 });
         }
 
-        // Admin / Super Admin: all users of the company. Everyone else: only their direct child users.
+        // Everyone, admins included, sees only their direct child users; a child's own sub-users show when that child logs in.
+        // Top admins can be their own parent (id = parentId), so the logged-in user is excluded.
         // Empty list => the logged-in user has no children; the UI hides the dropdown and sends the login id.
-        const where = { company_id, is_deleted: false, status: true };
-        if (!(await isAdminRole(req.roleId))) where.parentId = req.userId;
+        const where = {
+            company_id, is_deleted: false, status: true,
+            parentId: req.userId,
+            id: { [Op.ne]: req.userId },
+        };
 
         const users = await userModel.findAll({
             where,
             attributes: ['id', 'user_name', 'role_id', 'first_name', 'last_name'],
-            order: [['user_name', 'ASC']],
+            order: [['first_name', 'ASC'], ['last_name', 'ASC'], ['user_name', 'ASC']],
             raw: true,
         });
 
-        const data = users.map(({ first_name, last_name, ...u }) => ({
+        const data = users.map(({ first_name, last_name, user_name, ...u }) => ({
             ...u,
-            name: [first_name, last_name].filter(Boolean).join(' ') || u.user_name,
+            name: [first_name, last_name].filter(Boolean).join(' ') || user_name,
         }));
         return ResponseService.success(res, 'Success', data);
     } catch (error) {

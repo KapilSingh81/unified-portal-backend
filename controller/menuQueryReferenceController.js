@@ -21,10 +21,11 @@ function buildScopedPreview(menu, scope, actor, user) {
     const userFilter = (condition) => user ? " AND (" + condition + ")" : "";
     const deviceGrid = "SELECT d.* FROM dbo.portal_device_master d WHERE d.is_deleted=0" +
         companyFilter("d.company_id") + userFilter("d.user_id=@selected_user_id") + ";";
+    const viewer = user ? "@selected_user_id" : "@login_user_id";
     const inventoryGrid = "SELECT d.* FROM dbo.portal_device_master d WHERE d.is_deleted=0 AND d.is_active=1" +
         companyFilter("d.company_id") + userFilter("d.user_id=@selected_user_id OR d.assigned_by_user_id=@selected_user_id") +
-        "\n  AND (@tab='All' OR (@tab='Assigned' AND d.assigned_by_user_id IS NOT NULL)" +
-        "\n       OR (@tab='Available' AND d.assigned_by_user_id IS NULL));";
+        "\n  AND (@tab='All' OR (@tab='Assigned' AND d.assigned_by_user_id IS NOT NULL AND (d.user_id IS NULL OR d.user_id<>" + viewer + "))" +
+        "\n       OR (@tab='Available' AND (d.assigned_by_user_id IS NULL OR d.user_id=" + viewer + ")));";
     const fitmentGrid = "SELECT ar.*, d.imei, d.iccid, s.fk_status FROM dbo.device_activation_request ar" +
         "\nJOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id" +
         "\nJOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id" +

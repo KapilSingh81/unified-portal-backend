@@ -1,5 +1,5 @@
 import bcrypt from "bcrypt";
-import { Op, QueryTypes, fn, col } from "sequelize";
+import { Op, QueryTypes, fn, col, where as sqlWhere } from "sequelize";
 import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid, isNonEmpty } from "../utils/validate.js";
@@ -19,6 +19,19 @@ const INCLUDE = [
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ADMIN_ROLE_NAME = 'Admin';
 const USER_ROLE_NAME = 'User';
+
+// Last 10 digits, so "+91 98765-43210" and "9876543210" count as the same number.
+const contactKey = (v) => String(v ?? '').replace(/\D/g, '').slice(-10);
+
+/** Another active user (any company, same as email) already holding this contact number. */
+const findContactOwner = (contact, excludeId = null) => {
+    const key = contactKey(contact);
+    if (!key) return null;
+    const stored = [' ', '-', '+', '(', ')'].reduce((expr, ch) => fn('REPLACE', expr, ch, ''), col('contact'));
+    const conditions = [{ is_deleted: false }, sqlWhere(fn('RIGHT', stored, 10), key)];
+    if (excludeId) conditions.push({ id: { [Op.ne]: excludeId } });
+    return userModel.findOne({ where: { [Op.and]: conditions }, attributes: ['id'] });
+};
 
 const canManage = async (actor, targetId) => {
     if (actor.isAdmin) return true;
@@ -72,6 +85,10 @@ const Create = async (req, res) => {
         const emailLower = email.trim().toLowerCase();
         const emailExists = await userModel.findOne({ where: { email: emailLower, is_deleted: false } });
         if (emailExists) return ResponseService.badRequest(res, 'Email already exist');
+
+        if (await findContactOwner(contact)) {
+            return ResponseService.badRequest(res, 'Contact number already exist');
+        }
 
         const user = await userModel.create({
             company_id,
@@ -269,7 +286,13 @@ const update = async (req, res) => {
             if (emailExists) return ResponseService.badRequest(res, 'Email already exist');
             changes.email = emailLower;
         }
-        if (contact !== undefined) changes.contact = contact?.trim() || null;
+        if (contact !== undefined) {
+            // Only when the number changes, so users with an old duplicate number can still be edited
+            if (contactKey(contact) !== contactKey(user.contact) && (await findContactOwner(contact, id))) {
+                return ResponseService.badRequest(res, 'Contact number already exist');
+            }
+            changes.contact = contact?.trim() || null;
+        }
 
         // Admin, or the direct parent (who must hold the permission), can change the flag
         if (is_subchild_create !== undefined) {

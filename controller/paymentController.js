@@ -354,7 +354,9 @@ const DashboardOverview = async (req, res) => {
 
         // 3. Devices & SIM Health
         const devFilters = ['d.is_deleted = 0', 'd.is_active = 1'];
-        const devReplacements = {};
+        // Same rule as the Inventory screen: a device held by the logged-in user is Available to them
+        const devReplacements = { viewerId: userId };
+        const devAvailable = '(d.assigned_by_user_id IS NULL OR d.user_id = :viewerId)';
         if (!isSuperAdmin) {
             devFilters.push('d.company_id = :companyId');
             devReplacements.companyId = companyId;
@@ -367,8 +369,8 @@ const DashboardOverview = async (req, res) => {
 
         const [devSummaryRow] = await safeQuery(
             `SELECT COUNT(*) AS total,
-                    SUM(CASE WHEN d.assigned_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS assigned,
-                    SUM(CASE WHEN d.assigned_by_user_id IS NULL THEN 1 ELSE 0 END) AS available
+                    SUM(CASE WHEN ${devAvailable} THEN 0 ELSE 1 END) AS assigned,
+                    SUM(CASE WHEN ${devAvailable} THEN 1 ELSE 0 END) AS available
              FROM portal_device_master d
              WHERE ${devWhere}`,
             devReplacements,
@@ -393,7 +395,7 @@ const DashboardOverview = async (req, res) => {
 
         const recentDevices = await safeQuery(
             `SELECT TOP (6) d.device_id, d.uid, d.imei, d.iccid, d.created_date,
-                    CASE WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,
+                    CASE WHEN ${devAvailable} THEN 'Available' ELSE 'Assigned' END AS device_stage,
                     md.device_model_name AS model_name,
                     s.card_status, s.card_state, s.filter_key, s.valid_till_date,
                     CONCAT(um.first_name, ' ', ISNULL(um.last_name, '')) AS owner_name
