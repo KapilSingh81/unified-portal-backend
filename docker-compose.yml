@@ -1,0 +1,11 @@
+services:
+  backend:
+    build: .
+    container_name: unified-portal-backend
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./uploads:/app/uploads
+      - ./logs:/app/logs
