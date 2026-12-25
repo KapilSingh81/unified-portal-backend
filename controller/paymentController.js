@@ -657,7 +657,7 @@ const DashboardOverview = async (req, res) => {
             user: {
                 id: user.id,
                 name: [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.user_name,
-                role: role.name,
+                role: role.rolename || role.name,
                 company_name: user.company?.name || '',
             },
             summary: {

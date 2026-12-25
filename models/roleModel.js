@@ -17,6 +17,10 @@ export const roleModel = sequelize.define("role_master", {
         type: DataTypes.STRING(100),
         allowNull: false,
     },
+    rolename: {
+        type: DataTypes.STRING(100),
+        allowNull: true,
+    },
     status: {
         type: DataTypes.BOOLEAN,
         allowNull: false,

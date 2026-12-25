@@ -6,9 +6,11 @@ import { companyModel, roleModel, userModel } from "../models/index.js";
 
 const Create = async (req, res) => {
     try {
-        const { company_id, name, status } = req.body;
+        const { company_id, name, rolename, status } = req.body;
         if (!isUuid(company_id)) return ResponseService.badRequest(res, 'Valid company id is required');
-        if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role name is required');
+        if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role is required');
+        if (!isNonEmpty(rolename)) return ResponseService.badRequest(res, 'Role code is required');
+        if (rolename.trim().length > 100) return ResponseService.badRequest(res, 'Role code must be at most 100 characters');
 
         const company = await companyModel.findOne({ where: { id: company_id, is_deleted: false } });
         if (!company) return ResponseService.notFound(res, 'Company not found');
@@ -16,7 +18,7 @@ const Create = async (req, res) => {
         const exists = await roleModel.findOne({ where: { company_id, name: name.trim(), is_deleted: false } });
         if (exists) return ResponseService.badRequest(res, 'Role already exist');
 
-        const role = await roleModel.create({ company_id, name: name.trim(), status: status ?? true });
+        const role = await roleModel.create({ company_id, name: name.trim(), rolename: rolename.trim(), status: status ?? true });
         await logAction({ userId: req.userId, tableName: 'role_master', actionType: 'CREATE', recordId: role.id, newValues: role.toJSON() });
         return ResponseService.created(res, role, 'Role created successfully');
     } catch (error) {
@@ -51,16 +53,22 @@ const update = async (req, res) => {
         const role = await roleModel.findOne({ where: { id, is_deleted: false } });
         if (!role) return ResponseService.notFound(res, 'Role not found');
 
-        const { name, status } = req.body;
-        if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role name is required');
+        const { name, rolename, status } = req.body;
+        if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role is required');
+        if (!isNonEmpty(rolename)) return ResponseService.badRequest(res, 'Role code is required');
+        if (rolename.trim().length > 100) return ResponseService.badRequest(res, 'Role code must be at most 100 characters');
 
         const duplicate = await roleModel.findOne({
             where: { company_id: role.company_id, name: name.trim(), is_deleted: false, id: { [Op.ne]: id } },
         });
-        if (duplicate) return ResponseService.badRequest(res, 'Role name already exist');
+        if (duplicate) return ResponseService.badRequest(res, 'Role already exist');
 
         const oldValues = role.toJSON();
-        await role.update({ name: name.trim(), status: status ?? role.status });
+        await role.update({
+            name: name.trim(),
+            rolename: rolename.trim(),
+            status: status ?? role.status,
+        });
         await logAction({ userId: req.userId, tableName: 'role_master', actionType: 'UPDATE', recordId: id, oldValues, newValues: role.toJSON() });
         return ResponseService.success(res, 'Role updated successfully', role);
     } catch (error) {

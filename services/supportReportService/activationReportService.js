@@ -120,7 +120,7 @@ export const activationNotificationReport = async (req, actor) => {
   if (type === "A") {
     const rows = await sequelize.query(
       `SELECT a.*, u.Iccid, u.deviceImei, c.category_name, sc.sub_category_name,
-              um.first_name, up.org_name, r.name AS RoleName
+              um.first_name, up.org_name, COALESCE(NULLIF(r.rolename, ''), r.name) AS RoleName
        FROM sim_activation_master a
        LEFT JOIN esim_customer_request_upload u ON a.request_id = u.request_id
        LEFT JOIN master_plan_category c ON a.plan_cat_id = c.pk_category_id
@@ -138,7 +138,7 @@ export const activationNotificationReport = async (req, actor) => {
   }
 
   const rows = await sequelize.query(
-    `SELECT a.*, um.first_name, up.org_name, r.name AS RoleName, comp.name AS CompanyName
+    `SELECT a.*, um.first_name, up.org_name, COALESCE(NULLIF(r.rolename, ''), r.name) AS RoleName, comp.name AS CompanyName
      FROM taisys_activation_request_child a
      LEFT JOIN user_master um ON a.fk_customer_id = um.id
      LEFT JOIN user_profile up ON um.id = up.user_id

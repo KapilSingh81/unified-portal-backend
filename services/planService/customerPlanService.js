@@ -7,7 +7,7 @@ export const customerPlanList = async (targetUserId, actor) => {
   const companyFilter = actor.isSuperAdmin ? "" : "AND a.company_id = :companyId";
   const rows = await sequelize.query(
     `SELECT a.*, u.first_name AS customer_name, u.user_name, up.org_name AS OrgName,
-            r.name AS RoleName, comp.name AS CompanyName,
+            COALESCE(NULLIF(r.rolename, ''), r.name) AS RoleName, comp.name AS CompanyName,
             c.category_name, sc.sub_category_name, ISNULL(sc.validityInDays, 0) AS validityInDays,
             dc.device_category_name, dsc.device_subcategory_name,
             si.integrator_name, b.BackendName, sp.sim_profile_name

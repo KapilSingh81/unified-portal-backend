@@ -13,7 +13,7 @@ import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
 
 const SAFE_ATTRS = { exclude: ['password'] };
 const INCLUDE = [
-    { model: roleModel, as: 'role', attributes: ['id', 'name'] },
+    { model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename'] },
     { model: companyModel, as: 'company', attributes: ['id', 'name'] },
 ];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

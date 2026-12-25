@@ -20,7 +20,7 @@ export const login = async (req, res) => {
         const isUser = await userModel.findOne({
             where: { user_name: username.trim(), is_deleted: false },
             include: [
-                { model: roleModel, as: "role", attributes: ["id", "name"] },
+                { model: roleModel, as: "role", attributes: ["id", "name", "rolename"] },
                 { model: companyModel, as: "company", attributes: ["id", "name"] },
             ],
         });

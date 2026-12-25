@@ -35,8 +35,8 @@ export const roleDDList = async (req, res) => {
 
         const roles = await roleModel.findAll({
             where: { company_id, is_deleted: false, status: true },
-            order: [['name', 'ASC']],
-            attributes: ['id', 'name'],
+            order: [['rolename', 'ASC'], ['name', 'ASC']],
+            attributes: ['id', 'name', 'rolename'],
         });
         return ResponseService.success(res, 'Success', roles);
     } catch (error) {

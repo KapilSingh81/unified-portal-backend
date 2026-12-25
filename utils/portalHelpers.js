@@ -81,7 +81,7 @@ export const getCompanyUserHierarchy = async (rootUserId, companyId = null) => {
       WHERE u.is_deleted = 0 ${companyFilter}
     )
     SELECT c.id, c.first_name, c.last_name, c.user_name, c.email, c.contact,
-           c.role_id, r.name AS role_name, c.company_id, c.parentId, c.Level
+           c.role_id, COALESCE(NULLIF(r.rolename, ''), r.name) AS role_name, c.company_id, c.parentId, c.Level
     FROM UserCTE c
     LEFT JOIN role_master r ON c.role_id = r.id
     OPTION (MAXRECURSION 100)`,
