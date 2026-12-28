@@ -219,17 +219,21 @@ const List = async (req, res) => {
         }
         if (allowedIds) where.id = { [Op.in]: allowedIds };
 
-        // A manufacturer's own list: only the internal / external users it created itself, not the users of its resellers
+        // A manufacturer's own list: itself and every user it created, not the users of its resellers
         const ownOnly = !actor.isAdmin && !parent_id && canSubscribe(actor.user.role);
-        if (ownOnly) where.parentId = actor.user.id;
+        if (ownOnly) {
+            delete where.id;
+            where[Op.or] = [{ id: actor.user.id }, { parentId: actor.user.id }];
+        }
 
-        const rows = await userModel.findAll({
+        const users = await userModel.findAll({
             where,
             attributes: SAFE_ATTRS,
             include: INCLUDE,
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
         });
-        const users = ownOnly ? rows.filter((u) => roleCategoryOf(u.role)) : rows;
+        // Own row on top
+        if (ownOnly) users.sort((a, b) => (b.id === actor.user.id) - (a.id === actor.user.id));
         const parentIds = [...new Set(users.map((u) => u.parentId).filter(Boolean))];
         const parents = parentIds.length
             ? await userModel.findAll({
@@ -256,6 +260,7 @@ const List = async (req, res) => {
             const p = u.parentId ? parentMap.get(lc(u.parentId)) : null;
             row.parentName = p ? [p.first_name, p.last_name].filter(Boolean).join(' ') : null;
             row.childCount = countMap.get(lc(u.id)) || 0;
+            row.is_self = !actor.isAdmin && u.id === actor.user.id; // no edit or delete on the own row
             return row;
         });
 
