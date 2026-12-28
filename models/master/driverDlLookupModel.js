@@ -2,9 +2,10 @@ import { DataTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 
 /**
- * One row per paid driving licence lookup.
- * CREATED -> Razorpay order made, PAID -> payment verified (DL fetch pending/failed, retry is free),
- * USED -> DL data fetched and stored, FAILED -> payment signature invalid.
+ * One row per driving licence lookup.
+ * OPEN -> DL fetch pending or failed (the next try reuses the row), USED -> DL data fetched and stored.
+ * Lookups are free now: amount is 0 and razorpay_order_id holds a "FREE-..." id. CREATED, PAID and FAILED
+ * are left from the time when each lookup was paid through Razorpay.
  */
 export const driver_dl_lookup = sequelize.define(
   "driver_dl_lookup",

@@ -4,6 +4,7 @@ import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
 import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
@@ -168,7 +169,7 @@ export const customerDeviceDDLList = async (req, res) => {
             raw: true,
         });
 
-        return ResponseService.success(res, 'Success', devices);
+        return ResponseService.success(res, 'Success', await fillVehicleNames(devices));
     } catch (error) {
         const dbMessages = error.original?.errors?.map((e) => e.message);
         console.error('customerDeviceDDLList error:', dbMessages ?? error.message);

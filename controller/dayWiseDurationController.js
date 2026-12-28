@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { formatDuration, fmt } from "../utils/helper.js";
 import { paginateArray } from "../utils/paginationService.js";
@@ -32,6 +33,7 @@ const resolveUserDevices = async (userId, rawDeviceId) => {
     if (!devices.length) {
         return { error: ["No device found", 404] };
     }
+    await fillVehicleNames(devices);
     return { devices };
 };
 

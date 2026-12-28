@@ -15,7 +15,6 @@ router.post("/UpdateDriverMaster", allow("can_edit"), handleDriver("update"));
 router.post("/DeleteDriverMaster", allow("can_delete"), handleDriver("delete"));
 
 router.get("/dl/config", allow("can_add"), licenceLookup("getDlConfig"));
-router.post("/dl/create-order", allow("can_add"), licenceLookup("createLookupOrder"));
-router.post("/dl/verify-fetch", allow("can_add"), licenceLookup("verifyAndFetch"));
+router.post("/dl/fetch", allow("can_add"), licenceLookup("fetchLicence"));
 
 export default router;

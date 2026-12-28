@@ -42,6 +42,6 @@ export const licenceLookup = action => async (req, res) => {
     if (!req.actor.companyId) return Response.forbidden(res, "Company context required");
     return respond(res, await dl[action](req.body || {}, req.actor));
   } catch {
-    return Response.internal(res, "Licence lookup unavailable. Check payment status before retrying.");
+    return Response.internal(res, "Licence lookup unavailable. Please try again later.");
   }
 };

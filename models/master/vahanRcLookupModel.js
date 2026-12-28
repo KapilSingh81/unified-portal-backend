@@ -2,9 +2,10 @@ import { DataTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 
 /**
- * One row per paid Vahan RC lookup.
- * CREATED -> Razorpay order made, PAID -> payment verified (RC fetch pending/failed, retry is free),
- * USED -> RC data fetched and stored, FAILED -> payment signature invalid.
+ * One row per Vahan RC lookup.
+ * OPEN -> RC fetch pending or failed (the next try reuses the row), USED -> RC data fetched and stored.
+ * Lookups are free now: amount is 0 and razorpay_order_id holds a "FREE-..." id. CREATED, PAID and FAILED
+ * are left from the time when each lookup was paid through Razorpay.
  */
 export const vahan_rc_lookup = sequelize.define(
   "vahan_rc_lookup",

@@ -3,7 +3,7 @@ import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
-import { canGiveModules, canSubscribe, isViewOnlyInModules } from "../utils/userType.js";
+import { canGiveModules, canMakeDevicePlans, canSubscribe, getWalletRole, isViewOnlyInModules, isWalletBuyer } from "../utils/userType.js";
 import { getInheritedModules, isFixedSidebarModule, isMenuClosedForRole, needsExplicitEdit } from "../utils/moduleAccess.js";
 
 export { isFixedSidebarModule };
@@ -110,6 +110,58 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 can_edit: true,
                 can_delete: false,
             }] : []),
+            // Points and UPI payments: every role that buys or sells
+            ...(getWalletRole(role) ? [{
+                id: 'account',
+                label: 'Account',
+                route: '/portal/account',
+                iconPath: 'fa-solid fa-wallet',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: true,
+                can_edit: true,
+                can_delete: false,
+            }] : []),
+            ...(getWalletRole(role) ? [{
+                id: 'device-orders',
+                label: 'Device Orders',
+                route: '/portal/device-orders',
+                iconPath: 'fa-solid fa-truck',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: true,
+                can_edit: true,
+                can_delete: false,
+            }] : []),
+        ];
+        // Masters that every company gets by role; they are listed inside System Setup
+        const masterMenus = [
+            // Where the ordered devices are sent
+            ...(isWalletBuyer(role) ? [{
+                id: 'shipping-address',
+                label: 'Shipping Address',
+                route: '/portal/shipping-address',
+                iconPath: 'fa-solid fa-location-dot',
+                exact: true,
+                can_view: true,
+                can_add: true,
+                can_edit: true,
+                can_delete: true,
+            }] : []),
+            // Price per device and plan, set only by the Manufacturer
+            ...(canMakeDevicePlans(role) ? [{
+                id: 'device-plans',
+                label: 'Device Plan Master',
+                route: '/portal/device-plans',
+                iconPath: 'fa-solid fa-tags',
+                exact: true,
+                can_view: true,
+                can_add: true,
+                can_edit: true,
+                can_delete: true,
+            }] : []),
         ];
         const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
 
@@ -155,6 +207,25 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                         children: roots.map(toItem),
                     });
                 }
+            }
+        }
+
+        if (masterMenus.length) {
+            const setup = defaultMenus.find((m) => sidebarModules.some(({ id }) => id === m.id));
+            if (setup) setup.children.push(...masterMenus);
+            else {
+                // This role has no other System Setup page
+                defaultMenus.push({
+                    id: sidebarModules[0]?.id ?? 'system-setup',
+                    label: sidebarModules[0]?.name ?? 'System Setup',
+                    iconPath: sidebarModules[0]?.icon ?? 'fa-solid fa-database',
+                    section: 'Overview',
+                    can_view: true,
+                    can_add: false,
+                    can_edit: false,
+                    can_delete: false,
+                    children: masterMenus,
+                });
             }
         }
 

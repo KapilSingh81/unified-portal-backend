@@ -1,5 +1,6 @@
 import { Op, literal } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { DATE_RE, fmt, formatSQLDate, getDistance, isValidDate } from "../utils/helper.js";
@@ -77,6 +78,7 @@ export const distanceController = async (req, res) => {
         if (!devices.length) {
             return ResponseService.error(res, "No device found", 404);
         }
+        await fillVehicleNames(devices);
 
         const deviceIds = devices.map((d) => Number(d.id));
 

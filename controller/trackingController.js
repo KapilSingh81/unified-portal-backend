@@ -4,6 +4,7 @@ import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { fmt, formatDuration, getActor, getDistance, getSubtreeIds, toMs } from "../utils/helper.js";
 import { parseCommon } from "./commonController.js";
 import {
@@ -223,6 +224,7 @@ export const getLiveVehicleSummary = async (req, res) => {
         if (scope.userIds) where.CentralUserId = { [Op.in]: scope.userIds };
         const device = await customerDeviceModel.findOne({ where, attributes: ["id", "vehicle_no"], raw: true });
         if (!device) return ResponseService.notFound(res, "Device not found");
+        await fillVehicleNames([device]);
 
         const nowStr = getNowIstStr();
         const today = nowStr.slice(0, 10);
@@ -285,7 +287,7 @@ export const getLiveAlerts = async (req, res) => {
         }
 
         const rows = await sequelize.query(
-            `SELECT TOP (50) cd.id AS device_id, cd.vehicle_no,
+            `SELECT TOP (50) cd.id, cd.id AS device_id, cd.vehicle_no,
                     le.latitude, le.longitude, le.location, le.speed,
                     le.sos, le.tampor, md.overspeed_limit,
                     CONVERT(varchar(19), le.time_stamp, 120) AS time
@@ -297,6 +299,7 @@ export const getLiveAlerts = async (req, res) => {
             { replacements, type: QueryTypes.SELECT }
         );
 
+        await fillVehicleNames(rows);
         const alerts = rows.map((r) => {
             let alertType = "Overspeed";
             if (Number(r.sos) === 1) alertType = "SOS Panic Alert";
@@ -353,6 +356,7 @@ export const getHistoryPlayback = async (req, res) => {
             raw: true,
         });
         if (!device) return ResponseService.notFound(res, "No device found");
+        await fillVehicleNames([device]);
 
         const rows = await tableEventDataLogModel.findAll({
             attributes: [
