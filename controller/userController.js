@@ -12,7 +12,7 @@ import { userPermissionMappingModel } from "../models/userPermissionModel.js";
 import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
 import { saveUploadedAsset } from "../utils/portalHelpers.js";
 import {
-    allowedTypesFor, canAssignRole, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
+    allowedTypesFor, canAssignRole, canGiveModules, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
 } from "../utils/userType.js";
 
 const SAFE_ATTRS = { exclude: ['password'] };
@@ -219,11 +219,14 @@ const List = async (req, res) => {
         }
         if (allowedIds) where.id = { [Op.in]: allowedIds };
 
-        // A manufacturer's own list: itself and every user it created, not the users of its resellers
-        const ownOnly = !actor.isAdmin && !parent_id && canSubscribe(actor.user.role);
-        if (ownOnly) {
+        // A manufacturer or dealer / reseller also sees itself. A manufacturer: only the users it created, not those of its resellers
+        const withSelf = !actor.isAdmin && !parent_id && canGiveModules(actor.user.role);
+        if (withSelf) {
             delete where.id;
-            where[Op.or] = [{ id: actor.user.id }, { parentId: actor.user.id }];
+            where[Op.or] = [
+                { id: actor.user.id },
+                canSubscribe(actor.user.role) ? { parentId: actor.user.id } : { id: { [Op.in]: allowedIds } },
+            ];
         }
 
         const users = await userModel.findAll({
@@ -233,7 +236,7 @@ const List = async (req, res) => {
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
         });
         // Own row on top
-        if (ownOnly) users.sort((a, b) => (b.id === actor.user.id) - (a.id === actor.user.id));
+        if (withSelf) users.sort((a, b) => (b.id === actor.user.id) - (a.id === actor.user.id));
         const parentIds = [...new Set(users.map((u) => u.parentId).filter(Boolean))];
         const parents = parentIds.length
             ? await userModel.findAll({
