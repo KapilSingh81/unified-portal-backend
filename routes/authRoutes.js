@@ -24,11 +24,15 @@ const authRouter = express.Router();
  *               password:
  *                 type: string
  *                 example: "admin@123"
+ *               type:
+ *                 type: string
+ *                 enum: [web, mobile]
+ *                 description: Where the user logs in from
  *     responses:
  *       200:
  *         description: Login successful, returns user and JWT token
  *       400:
- *         description: Invalid credentials or missing fields
+ *         description: Invalid credentials, missing fields or invalid type
  */
 authRouter.post("/login", login);
 
@@ -36,7 +40,7 @@ authRouter.post("/login", login);
  * @swagger
  * /api/auth/logout:
  *   post:
- *     summary: Logout the current user (the token is revoked and cannot be used again)
+ *     summary: Logout this device only (the sent token is revoked; other logins of the same user keep working)
  *     tags: [Auth]
  *     security:
  *       - bearerAuth: []

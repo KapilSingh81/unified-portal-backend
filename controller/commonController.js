@@ -6,7 +6,7 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
-import { parseDateTime, getActor, getSubtreeIds } from "../utils/helper.js";
+import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
 import { canManageRole, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
@@ -91,10 +91,12 @@ export const userDDList = async (req, res) => {
             where,
             attributes: ['id', 'user_name', 'role_id', 'first_name', 'last_name'],
             order: [['first_name', 'ASC'], ['last_name', 'ASC'], ['user_name', 'ASC']],
+            include: [USER_ROLE],
             raw: true,
+            nest: true,
         });
 
-        const data = users.map(({ first_name, last_name, user_name, ...u }) => ({
+        const data = withRoleName(users).map(({ first_name, last_name, user_name, ...u }) => ({
             ...u,
             name: [first_name, last_name].filter(Boolean).join(' ') || user_name,
         }));
@@ -171,12 +173,16 @@ export const parentDDLList = async (req, res) => {
             where: { id: { [Op.in]: parentIds }, is_deleted: false },
             attributes: ['id', 'first_name', 'last_name', 'user_name'],
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
+            include: [USER_ROLE],
+            raw: true,
+            nest: true,
         });
 
-        const data = parents.map((p) => ({
+        const data = withRoleName(parents).map((p) => ({
             id: p.id,
-            name: [p.first_name, p.last_name].filter(Boolean).join(' '),
+            name: [p.first_name, p.last_name].filter(Boolean).join(' ') || p.user_name,
             user_name: p.user_name,
+            role_name: p.role_name,
         }));
         return ResponseService.success(res, 'Success', data);
     } catch (error) {
@@ -191,12 +197,16 @@ export const childDDLList = async (req, res) => {
             where: { parentId: req.userId, is_deleted: false, status: true },
             attributes: ['id', 'first_name', 'last_name', 'user_name'],
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
+            include: [USER_ROLE],
+            raw: true,
+            nest: true,
         });
 
-        const data = children.map((c) => ({
+        const data = withRoleName(children).map((c) => ({
             id: c.id,
             name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.user_name,
             user_name: c.user_name,
+            role_name: c.role_name,
         }));
         return ResponseService.success(res, 'Success', data);
     } catch (error) {

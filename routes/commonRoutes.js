@@ -67,7 +67,7 @@ commonRouter.get("/moduleDDList", Auth, moduleDDList);
  * @swagger
  * /api/common/userDDList/{company_id}:
  *   get:
- *     summary: User dropdown list for a company (id, name and role_id)
+ *     summary: User dropdown list for a company (id, name, role_id and role_name)
  *     tags: [Common]
  *     security:
  *       - bearerAuth: []
@@ -107,6 +107,9 @@ commonRouter.get("/moduleDDList", Auth, moduleDDList);
  *                       role_id:
  *                         type: string
  *                         format: uuid
+ *                       role_name:
+ *                         type: string
+ *                         example: Dealer
  *       400:
  *         description: Invalid company id
  *       403:
@@ -204,6 +207,9 @@ commonRouter.get("/customerDeviceDDLList", Auth, customerDeviceDDLList);
  *                       user_name:
  *                         type: string
  *                         example: rahul01
+ *                       role_name:
+ *                         type: string
+ *                         example: Dealer
  *       400:
  *         description: Invalid company id
  */
@@ -219,7 +225,7 @@ commonRouter.get("/parentDDLList", Auth, parentDDLList);
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: List of child users (id, name, user_name)
+ *         description: List of child users (id, name, user_name, role_name)
  */
 commonRouter.get("/childDDLList", Auth, childDDLList);
 
