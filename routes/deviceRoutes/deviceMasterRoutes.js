@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
-import { checkMenuAccess, portalAuth } from "../../middleware/portalAuth.js";
+import { checkMenuAccess, portalAuth, requireStaffPermission } from "../../middleware/portalAuth.js";
 import { excelUpload } from "../../utils/portalHelpers.js";
 import * as ctrl from "../../controller/deviceController/deviceMasterController.js";
 
@@ -55,7 +55,7 @@ router.use(...portalAuth);
  *       500:
  *         description: Internal server error
  */
-router.post("/GetDeviceList", ctrl.GetDeviceList);
+router.post("/GetDeviceList", requireStaffPermission(["/portal/inventory/upload"]), ctrl.GetDeviceList);
 
 /**
  * @swagger
@@ -95,7 +95,7 @@ router.post("/GetDeviceList", ctrl.GetDeviceList);
  *       500:
  *         description: Internal server error
  */
-router.post("/ExportDeviceList", checkMenuAccess(["Upload Device", "Devices"]), ctrl.ExportDeviceList);
+router.post("/ExportDeviceList", requireStaffPermission(["/portal/inventory/upload"]), checkMenuAccess(["Upload Device", "Devices"]), ctrl.ExportDeviceList);
 
 /**
  * @swagger
@@ -150,7 +150,7 @@ router.post("/ExportDeviceList", checkMenuAccess(["Upload Device", "Devices"]), 
  *       500:
  *         description: Internal server error
  */
-router.post("/VerifyUploadDeviceData", checkMenuAccess("Upload Device"), excelUpload.single("file"), ctrl.VerifyUploadDeviceData);
+router.post("/VerifyUploadDeviceData", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device"), excelUpload.single("file"), ctrl.VerifyUploadDeviceData);
 
 /**
  * @swagger
@@ -205,7 +205,7 @@ router.post("/VerifyUploadDeviceData", checkMenuAccess("Upload Device"), excelUp
  *       500:
  *         description: Internal server error
  */
-router.post("/UploadDeviceData", checkMenuAccess("Upload Device", "can_add"), excelUpload.single("file"), ctrl.UploadDeviceData);
+router.post("/UploadDeviceData", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), excelUpload.single("file"), ctrl.UploadDeviceData);
 
 /**
  * @swagger
@@ -261,7 +261,7 @@ router.post("/UploadDeviceData", checkMenuAccess("Upload Device", "can_add"), ex
  *       500:
  *         description: Internal server error
  */
-router.post("/AddStockDevice", checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
+router.post("/AddStockDevice", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
 
 router.post("/UpdateStockDevice",
   requireMenuPermission(["/portal/inventory/upload"], "can_edit"),

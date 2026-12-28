@@ -70,7 +70,7 @@ export const syncUserPermissions = async ({ token, centralUserId, centralRoleId,
 export const getActor = async (userId) => {
     const actor = await userModel.findOne({
         where: { id: userId, is_deleted: false, status: true },
-        include: [{ model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename'] }],
+        include: [{ model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename', 'user_category'] }],
     });
     if (!actor) return null;
     return { user: actor, isAdmin: actor.role?.name === ADMIN_ROLE_NAME };

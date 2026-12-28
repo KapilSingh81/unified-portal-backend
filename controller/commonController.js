@@ -7,7 +7,7 @@ import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds } from "../utils/helper.js";
-import { canManageRole, seesAllRoles } from "../utils/userType.js";
+import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
@@ -67,6 +67,31 @@ export const moduleDDList = async (req, res) => {
     }
 };
 
+/** Extra user filter for the dropdowns of the modules: a Manufacturer picks only from its internal Staff. */
+const moduleUserFilter = async (userId) => {
+    const actor = await getActor(userId);
+    if (!actor || actor.isAdmin || !isViewOnlyInModules(actor.user.role)) return {};
+    return { role_id: { [Op.in]: await roleIdsWhere(actor.user.company_id, isInternalStaffRole) } };
+};
+
+/**
+ * Resellers and customers of the Manufacturer this user works for; the usual module filter for everyone else.
+ * ownerIdOf: getOwnerId (Staff: stock, vehicle, driver) or getFitmentOwnerId (Technician: fitment).
+ */
+const workUserFilter = async (userId, ownerIdOf) => {
+    const actor = await getActor(userId);
+    const ownerId = actor && !actor.isAdmin ? await ownerIdOf(actor.user) : userId;
+    if (!actor || ownerId === actor.user.id) return moduleUserFilter(userId);
+    return { parentId: ownerId, role_id: { [Op.in]: await roleIdsWhere(actor.user.company_id, isExternalRole) } };
+};
+
+const ddFilter = (scope, userId) => {
+    if (scope === 'all') return {};
+    if (scope === 'work') return workUserFilter(userId, getOwnerId);
+    if (scope === 'fitment') return workUserFilter(userId, getFitmentOwnerId);
+    return moduleUserFilter(userId);
+};
+
 export const userDDList = async (req, res) => {
     try {
         const { company_id } = req.params;
@@ -85,6 +110,8 @@ export const userDDList = async (req, res) => {
             company_id, is_deleted: false, status: true,
             parentId: req.userId,
             id: { [Op.ne]: req.userId },
+            // scope=all: User Wise Permission, where a Manufacturer works with all the users it created
+            ...(await ddFilter(req.query.scope, req.userId)),
         };
 
         const users = await userModel.findAll({
@@ -188,7 +215,7 @@ export const parentDDLList = async (req, res) => {
 export const childDDLList = async (req, res) => {
     try {
         const children = await userModel.findAll({
-            where: { parentId: req.userId, is_deleted: false, status: true },
+            where: { parentId: req.userId, is_deleted: false, status: true, ...(await moduleUserFilter(req.userId)) },
             attributes: ['id', 'first_name', 'last_name', 'user_name'],
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
         });

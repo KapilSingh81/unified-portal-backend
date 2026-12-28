@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireMenuPermission } from "../../middleware/requireMenuPermission.js";
-import { checkMenuAccess, portalAuth } from "../../middleware/portalAuth.js";
+import { checkMenuAccess, portalAuth, requireStaffPermission } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/deviceController/inventoryController.js";
 
 const router = Router();
@@ -57,7 +57,7 @@ router.use(...portalAuth);
  *       500:
  *         description: Internal server error
  */
-router.post("/InventoryDashboard", ctrl.InventoryDashboard);
+router.post("/InventoryDashboard", requireStaffPermission(["/portal/inventory/stock"]), ctrl.InventoryDashboard);
 
 /**
  * @swagger
@@ -103,7 +103,7 @@ router.post("/InventoryDashboard", ctrl.InventoryDashboard);
  *       500:
  *         description: Internal server error
  */
-router.post("/ExportInventory", checkMenuAccess("Inventory"), ctrl.ExportInventory);
+router.post("/ExportInventory", requireStaffPermission(["/portal/inventory/stock"]), checkMenuAccess("Inventory"), ctrl.ExportInventory);
 
 /**
  * @swagger
@@ -123,7 +123,7 @@ router.post("/ExportInventory", checkMenuAccess("Inventory"), ctrl.ExportInvento
  *       500:
  *         description: Internal server error
  */
-router.get("/TransferChildren", checkMenuAccess("Inventory", "can_edit"), ctrl.InventoryTransferChildren);
+router.get("/TransferChildren", requireStaffPermission(["/portal/inventory/stock"], "can_edit"), checkMenuAccess("Inventory", "can_edit"), ctrl.InventoryTransferChildren);
 
 /**
  * @swagger
@@ -166,7 +166,7 @@ router.get("/TransferChildren", checkMenuAccess("Inventory", "can_edit"), ctrl.I
  *       500:
  *         description: Internal server error
  */
-router.post("/TransferAvailableInventory", checkMenuAccess("Inventory", "can_edit"), ctrl.TransferAvailableInventory);
+router.post("/TransferAvailableInventory", requireStaffPermission(["/portal/inventory/stock"], "can_edit"), checkMenuAccess("Inventory", "can_edit"), ctrl.TransferAvailableInventory);
 
 /**
  * @swagger

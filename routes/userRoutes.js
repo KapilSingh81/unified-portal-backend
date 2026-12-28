@@ -106,6 +106,7 @@ userRouter.post('/create', Auth, Create);
  *     summary: Get users (filter by company_id, role_id and/or parent_id)
  *     description: >
  *       Admin sees all users. A non-admin sees only their own sub-users (children, grandchildren and so on).
+ *       A manufacturer sees only the users it created itself, with an internal or external role; send parent_id for the users of a sub-user.
  *       Each user includes parentName and childCount (number of direct sub-users).
  *       Use parent_id to list the direct sub-users of a user, or add deep=true for all nested descendants.
  *     tags: [User]

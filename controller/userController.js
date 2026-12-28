@@ -12,12 +12,12 @@ import { userPermissionMappingModel } from "../models/userPermissionModel.js";
 import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
 import { saveUploadedAsset } from "../utils/portalHelpers.js";
 import {
-    allowedTypesFor, canAssignRole, canHaveSubUsers, isValidMobile, readProfile, roleTypeOf, USER_TYPES,
+    allowedTypesFor, canAssignRole, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
 } from "../utils/userType.js";
 
 const SAFE_ATTRS = { exclude: ['password'] };
 const INCLUDE = [
-    { model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename'] },
+    { model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename', 'user_category'] },
     { model: companyModel, as: 'company', attributes: ['id', 'name'] },
 ];
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -62,12 +62,12 @@ const AssignableRoles = async (req, res) => {
 
         const rows = await roleModel.findAll({
             where: { company_id, is_deleted: false, status: true },
-            attributes: ['id', 'name', 'rolename'],
+            attributes: ['id', 'name', 'rolename', 'user_category'],
             order: [['name', 'ASC']],
         });
         const roles = rows
             .filter((role) => canAssignRole(actor, role))
-            .map((role) => ({ ...role.toJSON(), type: roleTypeOf(role) }));
+            .map((role) => ({ ...role.toJSON(), type: roleTypeOf(role), user_category: roleCategoryOf(role) }));
         const found = new Set(roles.map((r) => r.type));
         const missing = (allowedTypesFor(actor) ?? []).filter((type) => !found.has(type));
         return ResponseService.success(res, 'Success', { roles, missing });
@@ -219,12 +219,17 @@ const List = async (req, res) => {
         }
         if (allowedIds) where.id = { [Op.in]: allowedIds };
 
-        const users = await userModel.findAll({
+        // A manufacturer's own list: only the internal / external users it created itself, not the users of its resellers
+        const ownOnly = !actor.isAdmin && !parent_id && canSubscribe(actor.user.role);
+        if (ownOnly) where.parentId = actor.user.id;
+
+        const rows = await userModel.findAll({
             where,
             attributes: SAFE_ATTRS,
             include: INCLUDE,
             order: [['first_name', 'ASC'], ['user_name', 'ASC']],
         });
+        const users = ownOnly ? rows.filter((u) => roleCategoryOf(u.role)) : rows;
         const parentIds = [...new Set(users.map((u) => u.parentId).filter(Boolean))];
         const parents = parentIds.length
             ? await userModel.findAll({

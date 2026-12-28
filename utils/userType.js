@@ -1,5 +1,5 @@
-import { district_master, State_Master } from "../models/index.js";
-import { isValidDate } from "./helper.js";
+import { district_master, roleModel, State_Master } from "../models/index.js";
+import { getActor, isValidDate } from "./helper.js";
 import { ADMIN_ROLES } from "./permission.js";
 
 /**
@@ -49,8 +49,58 @@ export const roleTypeOf = (role) => {
     return toType(code) ?? toType(role.name) ?? (code ? USER_TYPES.STAFF : null);
 };
 
+/** Internal = the manufacturer's own team; external = the people it sells to. */
+export const USER_CATEGORIES = ['INTERNAL', 'EXTERNAL'];
+const TYPE_CATEGORY = {
+    STAFF: 'INTERNAL', INSTALLER: 'INTERNAL',
+    DEALER: 'EXTERNAL', RESELLER: 'EXTERNAL', CUSTOMER: 'EXTERNAL',
+};
+
+/** Category chosen in Role Master, else the usual one of a known role type, else null. Only filters the user form; gives no rights. */
+export const roleCategoryOf = (role) => role?.user_category ?? TYPE_CATEGORY[toType(role?.rolename)] ?? null;
+
 /** Only a Manufacturer sees and buys module subscriptions. */
 export const canSubscribe = (role) => roleTypeOf(role) === USER_TYPES.MANUFACTURER;
+
+/** In the modules a Manufacturer only looks at the data of its users; its staff adds and changes it. System Setup is not affected. */
+export const isViewOnlyInModules = canSubscribe;
+
+/** The role type Staff itself, not Accountant, Technician or another internal role. */
+export const isInternalStaffRole = (role) =>
+    toType(role?.rolename) === USER_TYPES.STAFF && roleCategoryOf(role) === 'INTERNAL';
+
+/** The internal Technician role, which does the fitment work. */
+export const isTechnicianRole = (role) =>
+    String(role?.rolename ?? '').trim().toUpperCase() === 'TECHNICIAN' && roleCategoryOf(role) === 'INTERNAL';
+
+/** Resellers and customers: the people a Manufacturer sells to. */
+export const isExternalRole = (role) => roleCategoryOf(role) === 'EXTERNAL';
+
+/** Ids of the company's roles that pass the test, for a role_id filter on user_master. */
+export const roleIdsWhere = async (companyId, test) => {
+    const roles = await roleModel.findAll({
+        where: { company_id: companyId, is_deleted: false },
+        attributes: ['id', 'name', 'rolename', 'user_category'], raw: true,
+    });
+    return roles.filter(test).map((role) => role.id);
+};
+
+/** Id of the active Manufacturer that created this user, else the user's own id. */
+const manufacturerIdOf = async (user) => {
+    if (!user.parentId) return user.id;
+    const parent = (await getActor(user.parentId))?.user;
+    const sameCompany = String(parent?.company_id).toLowerCase() === String(user.company_id).toLowerCase();
+    return parent && sameCompany && canSubscribe(parent.role) ? parent.id : user.id;
+};
+
+/**
+ * The user this user does stock, vehicle and driver work for: internal Staff works for its Manufacturer,
+ * everyone else for themselves. `user` needs id, parentId, company_id and role.
+ */
+export const getOwnerId = async (user) => (isInternalStaffRole(user.role) ? manufacturerIdOf(user) : user.id);
+
+/** The same for fitment work, which only the Technician does for its Manufacturer. */
+export const getFitmentOwnerId = async (user) => (isTechnicianRole(user.role) ? manufacturerIdOf(user) : user.id);
 
 /** Dealer, Distributor and Reseller: firms that have their own customers. */
 export const isResellerRole = (role) => [USER_TYPES.DEALER, USER_TYPES.RESELLER].includes(roleTypeOf(role));

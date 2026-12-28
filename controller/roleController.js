@@ -4,21 +4,24 @@ import { isUuid, isNonEmpty } from "../utils/validate.js";
 import { logAction } from "../utils/auditLog.js";
 import { companyModel, roleModel, userModel } from "../models/index.js";
 import { getActor } from "../utils/helper.js";
-import { canManageRole, seesAllRoles } from "../utils/userType.js";
+import { canManageRole, seesAllRoles, USER_CATEGORIES } from "../utils/userType.js";
 
-const NOT_ALLOWED = 'You can only manage the roles under you in your own company';
+const NOT_ALLOWED = 'Only an admin can add, change or delete roles';
+
+const BAD_CATEGORY = 'User Type must be INTERNAL or EXTERNAL';
 
 const Create = async (req, res) => {
     try {
-        const { company_id, name, rolename, status } = req.body;
+        const { company_id, name, rolename, status, user_category } = req.body;
         if (!isUuid(company_id)) return ResponseService.badRequest(res, 'Valid company id is required');
         if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role is required');
         if (!isNonEmpty(rolename)) return ResponseService.badRequest(res, 'Role Type is required');
         if (rolename.trim().length > 100) return ResponseService.badRequest(res, 'Role Type must be at most 100 characters');
+        if (user_category && !USER_CATEGORIES.includes(user_category)) return ResponseService.badRequest(res, BAD_CATEGORY);
 
         const actor = await getActor(req.userId);
         if (!actor) return ResponseService.notFound(res, 'User not found');
-        if (!canManageRole(actor, { company_id, name, rolename })) return ResponseService.forbidden(res, NOT_ALLOWED);
+        if (!seesAllRoles(actor)) return ResponseService.forbidden(res, NOT_ALLOWED);
 
         const company = await companyModel.findOne({ where: { id: company_id, is_deleted: false } });
         if (!company) return ResponseService.notFound(res, 'Company not found');
@@ -27,7 +30,9 @@ const Create = async (req, res) => {
         const exists = await roleModel.findOne({ where: { company_id, rolename: rolename.trim(), is_deleted: false } });
         if (exists) return ResponseService.badRequest(res, 'Role Type already exist');
 
-        const role = await roleModel.create({ company_id, name: name.trim(), rolename: rolename.trim(), status: status ?? true });
+        const role = await roleModel.create({
+            company_id, name: name.trim(), rolename: rolename.trim(), user_category: user_category || null, status: status ?? true,
+        });
         await logAction({ userId: req.userId, tableName: 'role_master', actionType: 'CREATE', recordId: role.id, newValues: role.toJSON() });
         return ResponseService.created(res, role, 'Role created successfully');
     } catch (error) {
@@ -66,27 +71,40 @@ const update = async (req, res) => {
         const role = await roleModel.findOne({ where: { id, is_deleted: false } });
         if (!role) return ResponseService.notFound(res, 'Role not found');
 
-        const { name, rolename, status } = req.body;
+        const { name, rolename, status, user_category } = req.body;
+        const company_id = req.body.company_id ?? role.company_id; // not sent = unchanged
+        if (!isUuid(company_id)) return ResponseService.badRequest(res, 'Valid company id is required');
         if (!isNonEmpty(name)) return ResponseService.badRequest(res, 'Role is required');
         if (!isNonEmpty(rolename)) return ResponseService.badRequest(res, 'Role Type is required');
         if (rolename.trim().length > 100) return ResponseService.badRequest(res, 'Role Type must be at most 100 characters');
+        if (user_category && !USER_CATEGORIES.includes(user_category)) return ResponseService.badRequest(res, BAD_CATEGORY);
 
         const actor = await getActor(req.userId);
         if (!actor) return ResponseService.notFound(res, 'User not found');
-        // Checked for the saved role and for the new values, so a role cannot be turned into a higher one
-        if (!canManageRole(actor, role) || !canManageRole(actor, { company_id: role.company_id, name, rolename })) {
-            return ResponseService.forbidden(res, NOT_ALLOWED);
+        if (!seesAllRoles(actor)) return ResponseService.forbidden(res, NOT_ALLOWED);
+
+        if (company_id.toLowerCase() !== role.company_id.toLowerCase()) {
+            const company = await companyModel.findOne({ where: { id: company_id, is_deleted: false } });
+            if (!company) return ResponseService.notFound(res, 'Company not found');
+            // A user and its role must be in the same company
+            const userCount = await userModel.count({ where: { role_id: id, is_deleted: false } });
+            if (userCount > 0) return ResponseService.conflict(res, 'Company cannot be changed: this role is assigned to users');
         }
 
         const duplicate = await roleModel.findOne({
-            where: { company_id: role.company_id, rolename: rolename.trim(), is_deleted: false, id: { [Op.ne]: id } },
+            where: { company_id, rolename: rolename.trim(), is_deleted: false, id: { [Op.ne]: id } },
         });
         if (duplicate) return ResponseService.badRequest(res, 'Role Type already exist');
 
         const oldValues = role.toJSON();
+        // The name is what makes a role an admin role, and the form always sends "User"
+        const isAdminRole = seesAllRoles({ isAdmin: false, user: { role } });
         await role.update({
-            name: name.trim(),
+            company_id,
+            name: isAdminRole ? role.name : name.trim(),
             rolename: rolename.trim(),
+            // Not sent = unchanged; null or empty = cleared
+            user_category: user_category === undefined ? role.user_category : (user_category || null),
             status: status ?? role.status,
         });
         await logAction({ userId: req.userId, tableName: 'role_master', actionType: 'UPDATE', recordId: id, oldValues, newValues: role.toJSON() });
@@ -106,7 +124,7 @@ const deleteRole = async (req, res) => {
 
         const actor = await getActor(req.userId);
         if (!actor) return ResponseService.notFound(res, 'User not found');
-        if (!canManageRole(actor, role)) return ResponseService.forbidden(res, NOT_ALLOWED);
+        if (!seesAllRoles(actor)) return ResponseService.forbidden(res, NOT_ALLOWED);
 
         const userCount = await userModel.count({ where: { role_id: id, is_deleted: false } });
         if (userCount > 0) return ResponseService.conflict(res, 'Role is assigned to users, reassign them first');

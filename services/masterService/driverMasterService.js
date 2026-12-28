@@ -34,11 +34,12 @@ export function validateDriver(body) {
 }
 
 // Drivers predating customer selection belong to their creator until assigned.
+// For Staff (customerIsStaff) also the drivers it added for customers.
 const scope = actor => ({
   company_id: actor.companyId, is_deleted: false,
   [Op.and]: [{ [Op.or]: [
     { user_id: actor.customerId },
-    { user_id: null, CreatedBy: actor.customerId },
+    { ...(actor.customerIsStaff ? {} : { user_id: null }), CreatedBy: actor.customerId },
   ] }],
 });
 

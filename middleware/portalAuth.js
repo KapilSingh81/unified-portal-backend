@@ -3,6 +3,8 @@ import { userModulePaymentModel } from "../models/paymentModel.js";
 import { getActor, getSubtreeIds } from "../utils/helper.js";
 import { getEffectivePermissions, ADMIN_ROLES } from "../utils/permission.js";
 import { getClosedModuleCheck } from "../utils/moduleAccess.js";
+import { getFitmentOwnerId, getOwnerId, isViewOnlyInModules } from "../utils/userType.js";
+import { requireMenuPermission } from "./requireMenuPermission.js";
 import ResponseService from "../utils/httpService.js";
 import Auth from "./auth.js";
 
@@ -26,6 +28,8 @@ export const attachUserContext = async (req, res, next) => {
 
     req.actor = {
       userId: actor.user.id,
+      ownerId: isAdmin ? actor.user.id : await getOwnerId(actor.user), // Staff: its Manufacturer
+      fitmentOwnerId: isAdmin ? actor.user.id : await getFitmentOwnerId(actor.user), // Technician: its Manufacturer
       companyId: req.companyId || actor.user.company_id,
       roleId: req.roleId || actor.user.role_id,
       roleName: actor.user.role?.name || "",
@@ -41,6 +45,28 @@ export const attachUserContext = async (req, res, next) => {
     console.error("attachUserContext error:", error);
     return ResponseService.error(res, error.message);
   }
+};
+
+/** True for Staff that works for its Manufacturer. */
+export const worksForOwner = (actor) => actor.ownerId !== actor.userId;
+
+/** The actor with the user scope of the Manufacturer it works for. Only for scope checks: records keep the real userId. */
+export const asOwner = (actor) => ({ ...actor, userId: actor.ownerId });
+
+/** The same for fitment: the user scope of the Manufacturer a Technician works for. */
+export const asFitmentOwner = (actor) => ({ ...actor, userId: actor.fitmentOwnerId });
+
+/** The fitment form lists a customer's vehicles: a Technician needs the Fitment permission to see them. */
+export const requireFitmentForCustomer = (req, res, next) => {
+  const { userId, fitmentOwnerId } = req.actor;
+  const own = String(req.query.user_id ?? "").toLowerCase() === String(userId).toLowerCase();
+  return fitmentOwnerId === userId || own ? next() : requireMenuPermission(["/portal/fitment/records"])(req, res, next);
+};
+
+/** Staff reaches its Manufacturer's data only with the menu permission; other users keep the route's own rules. */
+export const requireStaffPermission = (urls, flag = "can_view") => {
+  const check = requireMenuPermission(urls, flag);
+  return (req, res, next) => (worksForOwner(req.actor) ? check(req, res, next) : next());
 };
 
 /**
@@ -127,5 +153,22 @@ export const checkMenuAccess = (menuNamesOrUrls = [], flag = "can_view") => {
   };
 };
 
+// Module APIs are /api/<Group>/<Action>. Many reads are POST and a few writes are GET, so the action name decides.
+const READ_ACTION = /^(Get|Export|Check)|List$|Dashboard$|^DeviceSearch$|^SimInformationV\d$/i;
+const WRITE_ACTION = /^(Add|Create|Update|Delete|Modify|SetDefault)/i;
+
+/** False for a request that changes data. An unknown POST counts as a change. */
+export const isReadRequest = (method, url) => {
+  const [, group = "", action = ""] = url.split(/[?#]/)[0].split("/").filter(Boolean);
+  if (["GET", "HEAD", "OPTIONS"].includes(method)) return !WRITE_ACTION.test(action);
+  return method === "POST" && (/^Report$/i.test(group) || READ_ACTION.test(action));
+};
+
+/** A Manufacturer can open every module page but cannot add, change or delete anything there. */
+export const blockViewOnlyWrites = (req, res, next) =>
+  !req.actor.isAdmin && isViewOnlyInModules(req.actor.user.role) && !isReadRequest(req.method, req.originalUrl)
+    ? ResponseService.forbidden(res, "Manufacturer can only view module data. Your staff can add or change it.")
+    : next();
+
 /** Standard authenticated + company/user actor middleware chain. */
-export const portalAuth = [Auth, attachUserContext];
+export const portalAuth = [Auth, attachUserContext, blockViewOnlyWrites];

@@ -1,6 +1,8 @@
 import { Op } from "sequelize";
 import { master_vehicle, State_Master, userModel } from "../../models/index.js";
-import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { asFitmentOwner, asOwner, resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { getActor } from "../../utils/helper.js";
+import { getOwnerId } from "../../utils/userType.js";
 import { isUuid } from "../../utils/validate.js";
 
 const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "LPG", "ELECTRIC", "PETROL/CNG", "PETROL/LPG", "HYBRID"];
@@ -112,10 +114,16 @@ export const allowedCustomer = async (actor, userId) => {
   return user?.id ?? null;
 };
 
+/** True when this user is Staff working for its Manufacturer: its records belong to customers, so list them by creator. */
+export const isStaffForOwner = async (userId) => {
+  const user = (await getActor(userId))?.user;
+  return !!user && (await getOwnerId(user)) !== user.id;
+};
+
 /** Where-clause for one vehicle the actor may see: own company, and for non-admins only their own customers. */
 const scopedWhere = async (actor, pk) => {
   const where = { pk_vehicle_id: pk, company_id: actor.companyId, is_deleted: false };
-  if (!actor.isAdmin) where.user_id = { [Op.in]: (await resolveAccessibleUserIds(actor)) ?? [] };
+  if (!actor.isAdmin) where.user_id = { [Op.in]: (await resolveAccessibleUserIds(asOwner(actor))) ?? [] };
   return where;
 };
 
@@ -156,9 +164,13 @@ const findDuplicate = async (companyId, data, excludeId = null) => {
 };
 
 export const getVehicleList = async (actor, { user_id, searchText = "", pageNumber = 1, pageSize = 500 } = {}) => {
-  const customer = await allowedCustomer(actor, user_id);
+  // A Technician reads the customer's vehicles for the fitment form
+  const isTechnician = actor.fitmentOwnerId !== actor.userId;
+  const customer = await allowedCustomer(isTechnician ? asFitmentOwner(actor) : asOwner(actor), user_id);
   if (!customer) return { status: 400, message: "Please select Customer first" };
-  const where = { company_id: actor.companyId, user_id: customer, is_deleted: false };
+  const where = { company_id: actor.companyId, is_deleted: false };
+  if (await isStaffForOwner(customer)) where[Op.and] = [{ [Op.or]: [{ user_id: customer }, { CreatedBy: customer }] }];
+  else where.user_id = customer;
   const q = clean(searchText);
   if (q) {
     where[Op.or] = ["reg_no", "chassis_no", "engine_no", "owner_name", "manufacturer_name", "model"].map((col) => ({
@@ -187,7 +199,7 @@ export const getVehicleById = async (actor, id) => {
 };
 
 export const addVehicle = async (dto, actor) => {
-  const customer = await allowedCustomer(actor, dto.user_id);
+  const customer = await allowedCustomer(asOwner(actor), dto.user_id);
   if (!customer) return { status: 400, message: "Please select Customer first" };
   const { error, data } = buildRecord(dto);
   if (error) return { status: 400, message: error };

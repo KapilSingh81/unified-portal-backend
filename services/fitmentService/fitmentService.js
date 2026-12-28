@@ -2,16 +2,16 @@ import { Op } from "sequelize";
 import { isUuid } from "../../utils/validate.js";
 import { device_activation_request, portal_device_master } from "../../models/index.js";
 import { customerDeviceValidityModel } from "../../models/customerDeviceValidityModel.js";
-import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { asFitmentOwner, resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import * as activation from "../deviceService/deviceActivationService.js";
 import { findCustomerVehicle } from "../masterService/vehicleMasterService.js";
 
 const VEHICLE_NOT_FOUND = "Vehicle not found in this customer's Vehicle Master. Add it there first.";
 
-export const list = (filters, actor, options) => activation.activationRequestList(filters, actor, options);
+export const list = (filters, actor, options) => activation.activationRequestList(filters, asFitmentOwner(actor), options);
 
 async function scopedDevice(where, actor) {
-  const users = await resolveAccessibleUserIds(actor);
+  const users = await resolveAccessibleUserIds(asFitmentOwner(actor));
   if (!actor.isAdmin && !users?.length) return null;
   return portal_device_master.findOne({ where: {
     ...where, is_deleted: false,

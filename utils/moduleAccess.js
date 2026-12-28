@@ -22,6 +22,9 @@ const lc = (v) => String(v).toLowerCase();
 export const isFixedSidebarModule = (mod) =>
     Boolean(mod && (lc(mod.id) === FIXED_SIDEBAR_MODULE_ID || mod.url === '/'));
 
+/** Role Master is for admins only, even when a permission row gives the menu to someone else. Matched by URL, not by name. */
+export const isAdminOnlyMenu = (menu) => /\/role-master\/?$/i.test(menu.url ?? '');
+
 /** Modules whose pages need explicit edit/delete grants, identified by menu URL (not by renameable name). */
 const STRICT_URL_PREFIXES = ['/portal/inventory/', '/portal/fitment/'];
 export const needsExplicitEdit = (menus) =>
@@ -171,7 +174,7 @@ export const getGrantable = async (actor) => {
         const strict = needsExplicitEdit(all);
         const own = [];
         for (const menu of all) {
-            if (!canShowDriverMenu(menu, effective)) continue;
+            if (isAdminOnlyMenu(menu) || !canShowDriverMenu(menu, effective)) continue;
             const allowed = Object.fromEntries(FLAGS.map((f) => [f,
                 open ? !(strict && ['can_edit', 'can_delete'].includes(f)) : effective.get(menu.id)?.[f] === true]));
             if (!allowed.can_view) continue;
