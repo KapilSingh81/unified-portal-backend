@@ -25,6 +25,10 @@ export const isFixedSidebarModule = (mod) =>
 /** Role Master is for admins only, even when a permission row gives the menu to someone else. Matched by URL, not by name. */
 export const isAdminOnlyMenu = (menu) => /\/role-master\/?$/i.test(menu.url ?? '');
 
+/** Roles belong to the whole company, so Role Wise Permission is only for admins and the Manufacturer. */
+export const isMenuClosedForRole = (menu, role) =>
+    isAdminOnlyMenu(menu) || (/\/role-menu-permission\/?$/i.test(menu.url ?? '') && !canSubscribe(role));
+
 /** Modules whose pages need explicit edit/delete grants, identified by menu URL (not by renameable name). */
 const STRICT_URL_PREFIXES = ['/portal/inventory/', '/portal/fitment/'];
 export const needsExplicitEdit = (menus) =>
@@ -208,7 +212,7 @@ export const getDealerGrantable = async (actor) => {
 };
 
 /**
- * Who may use the Role / User Wise Permission APIs.
+ * Who may use the Role Wise Permission API, and User Wise Permission together with getUserPermissionScope.
  * Admin: everything (null). Manufacturer: only the menus they can hand out. Everyone else: { error }.
  */
 export const getPermissionScope = async (actor) => {
@@ -216,6 +220,20 @@ export const getPermissionScope = async (actor) => {
     if (seesAllRoles(actor)) return { flags: null };
     if (!canSubscribe(actor.user.role)) return { error: 'Only an admin or a manufacturer can manage permissions' };
     return { flags: (await getGrantable(actor)).flags };
+};
+
+/**
+ * User Wise Permission is also open to a dealer / distributor / reseller, for the menus they can open themselves.
+ * A role gives nothing to their customers (see getInheritedModules), so `moduleMenus` (menu id -> module id) lists
+ * every menu of those modules: saving writes a row for each, and no menu can come in through the role.
+ */
+export const getUserPermissionScope = async (actor) => {
+    if (!actor || seesAllRoles(actor) || !isResellerRole(actor.user.role)) return getPermissionScope(actor);
+    const { modules, flags } = await getDealerGrantable(actor);
+    const menus = modules.length ? await menuModel.findAll({
+        where: { module_id: modules.map((m) => m.id) }, attributes: ['id', 'module_id'], raw: true,
+    }) : [];
+    return { flags, moduleMenus: new Map(menus.map((m) => [m.id, m.module_id])) };
 };
 
 /** Cuts each row down to what the giver has; menus outside the scope are dropped. */

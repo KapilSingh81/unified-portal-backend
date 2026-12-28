@@ -7,7 +7,7 @@ import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
-import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
+import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
@@ -44,9 +44,11 @@ export const roleDDList = async (req, res) => {
         const roles = await roleModel.findAll({
             where: { company_id, is_deleted: false, status: true },
             order: [['rolename', 'ASC'], ['name', 'ASC']],
-            attributes: ['id', 'company_id', 'name', 'rolename'],
+            attributes: ['id', 'company_id', 'name', 'rolename', 'user_category'],
         });
-        return ResponseService.success(res, 'Success', roles.filter((role) => canManageRole(actor, role)));
+        const data = roles.filter((role) => canManageRole(actor, role))
+            .map((role) => ({ ...role.toJSON(), user_category: roleCategoryOf(role) }));
+        return ResponseService.success(res, 'Success', data);
     } catch (error) {
         console.error(error.message);
         return ResponseService.error(res, error.message);
