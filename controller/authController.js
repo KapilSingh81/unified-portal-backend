@@ -10,11 +10,18 @@ import ResponseService from "../utils/httpService.js";
 
 export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
+/** Where the user logs in from. Each login has its own token, so logout on one does not touch the other. */
+const LOGIN_TYPES = ['web', 'mobile'];
+
 export const login = async (req, res) => {
     try {
-        const { username, password } = req.body;
+        const { username, password, type } = req.body;
         if (!username || !password) {
             return ResponseService.badRequest(res, 'Username and password are required');
+        }
+        // Optional, so an app version that does not send it yet can still log in
+        if (type != null && !LOGIN_TYPES.includes(type)) {
+            return ResponseService.badRequest(res, 'type must be web or mobile');
         }
 
         const isUser = await userModel.findOne({
@@ -30,7 +37,7 @@ export const login = async (req, res) => {
         if (!isMatch) return ResponseService.badRequest(res, 'Invalid username or password');
 
         const token = jwt.sign(
-            { id: isUser.id, company_id: isUser.company_id, role_id: isUser.role_id },
+            { id: isUser.id, company_id: isUser.company_id, role_id: isUser.role_id, ...(type && { type }) },
             process.env.JWT_SECRET,
             {
                 algorithm: "HS256",
@@ -38,6 +45,8 @@ export const login = async (req, res) => {
                 audience: "SkylabsGPS",
                 subject: String(isUser.id),
                 expiresIn: "1d",
+                // Without this, two logins in the same second get the same token and log out together
+                jwtid: crypto.randomUUID(),
             },
         );
 
@@ -52,6 +61,7 @@ export const login = async (req, res) => {
     }
 };
 
+/** Revokes only the token of this request: the same user stays logged in on their other devices. */
 export const logout = async (req, res) => {
     try {
         const token = req.headers.authorization?.split(' ')[1];

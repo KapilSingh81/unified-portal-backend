@@ -6,6 +6,7 @@ import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middlewa
 import { isExternalRole, roleIdsWhere } from "../../utils/userType.js";
 import { isStaffForOwner } from "../masterService/vehicleMasterService.js";
 import { linkDeviceWithCustomer } from "../../utils/portalHelpers.js";
+import { USER_ROLE, withRoleName } from "../../utils/helper.js";
 import { INVENTORY_REPORT } from "../../models/device/inventoryDashboardDto.js";
 
 // Stage depends on who is looking: a device held by the viewer is Available to them, even when a parent
@@ -143,12 +144,15 @@ const transferChildScope = async (actor) => {
 };
 
 export async function getInventoryTransferChildren(actor) {
-  return userModel.findAll({
+  const users = await userModel.findAll({
     where: await transferChildScope(actor),
     attributes: ["id", "user_name", "first_name", "last_name"],
     order: [["first_name", "ASC"], ["user_name", "ASC"]],
+    include: [USER_ROLE],
     raw: true,
+    nest: true,
   });
+  return withRoleName(users);
 }
 export async function transferAvailableInventory({ deviceIds, toUserId } = {}, actor) {
   if (!Array.isArray(deviceIds) || !deviceIds.length || deviceIds.length > 100 ||

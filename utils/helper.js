@@ -76,6 +76,15 @@ export const getActor = async (userId) => {
     return { user: actor, isAdmin: actor.role?.name === ADMIN_ROLE_NAME };
 };
 
+/** For user dropdowns: `include: [USER_ROLE], raw: true, nest: true`, then withRoleName(rows). */
+export const USER_ROLE = { model: roleModel, as: 'role', attributes: ['name', 'rolename'] };
+
+/** Replaces the joined role with role_name, shown in brackets after the user's name. */
+export const withRoleName = (users) => users.map(({ role, ...user }) => ({
+    ...user,
+    role_name: role?.rolename || role?.name || '',
+}));
+
 export const getSubtreeIds = async (rootId) => {
     const rows = await sequelize.query(
         // Skips self-parent rows (id = parentId, e.g. top admins) and stops at

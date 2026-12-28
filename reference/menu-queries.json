@@ -636,7 +636,6 @@
       {
         "title": "Update Status",
         "query": "UPDATE dbo.device_activation_request_status SET fk_status=@status_id, comment=@comment, last_update_time=@now WHERE fk_ar_id=@ar_id;",
-        "apiKey": "fitmentUpdateStatus",
         "endpoint": "Fitment/UpdateStatus",
         "kind": "write"
       },
@@ -650,7 +649,6 @@
       {
         "title": "Upload Certificate",
         "query": "UPDATE dbo.ar_certificate SET backend_certificate=@backend_certificate_path, authority_certificate=@authority_certificate_path, last_update_on=@now WHERE fk_ar_id=@ar_id;",
-        "apiKey": "fitmentUploadCertificate",
         "endpoint": "Fitment/UploadCertificate",
         "kind": "write"
       },

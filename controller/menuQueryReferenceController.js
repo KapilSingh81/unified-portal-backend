@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { userModel } from "../models/index.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
+import { USER_ROLE, withRoleName } from "../utils/helper.js";
 
 const catalog = JSON.parse(readFileSync(new URL("../reference/menu-queries.json", import.meta.url), "utf8"));
 
@@ -43,10 +44,12 @@ export async function listQueryMenus(req, res) {
             where: activeUsers(req.actor),
             attributes: userAttributes,
             order: [["user_name", "ASC"], ["id", "ASC"]],
+            include: [USER_ROLE],
             raw: true,
+            nest: true,
         });
         const menus = catalog.map(({ id, name }) => ({ id, name }));
-        return ResponseService.success(res, "Success", { menus, users });
+        return ResponseService.success(res, "Success", { menus, users: withRoleName(users) });
     } catch {
         return ResponseService.internal(res, "Could not load query reference options");
     }
