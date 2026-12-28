@@ -10,7 +10,9 @@ import { userModel } from "../models/userModel.js";
 import { getSubtreeIds } from "../utils/helper.js";
 import ResponseService from "../utils/httpService.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
-import { isFixedSidebarModule } from "./portelMenuContoller.js";
+import { canSubscribe, roleTypeOf, USER_TYPES } from "../utils/userType.js";
+import { getLiveSummary } from "../services/trackingService/liveDataService.js";
+import { getInheritedModules, isFixedSidebarModule } from "../utils/moduleAccess.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 
@@ -35,6 +37,68 @@ const safeScalar = async (sql, replacements = {}, fallback = 0) => {
         console.warn('Dashboard safeScalar warning:', err?.message || err);
         return fallback;
     }
+};
+
+/**
+ * Device order requests, scoped like the Order screen: admin sees the company, others the orders they
+ * raised or received. Status: 1 pending, 2 processing, 3 dispatched, 4 rejected; 2 and 3 count as approved.
+ */
+const loadOrders = async ({ userId, companyId, isAdmin, isSuperAdmin }) => {
+    const filters = ['1 = 1'];
+    if (!isSuperAdmin) filters.push('ur.company_id = :companyId');
+    if (!isAdmin) filters.push('(ur.parent_id = :userId OR ur.created_by = :userId)');
+    const where = filters.join(' AND ');
+
+    const statusRows = await safeQuery(
+        `SELECT ur.request_status AS status, COUNT(*) AS orders, SUM(ur.request_qty) AS devices
+         FROM user_request ur WHERE ${where} GROUP BY ur.request_status`,
+        { userId, companyId }
+    );
+
+    const count = (...statuses) => statusRows
+        .filter((row) => !statuses.length || statuses.includes(Number(row.status)))
+        .reduce((sum, row) => ({
+            orders: sum.orders + Number(row.orders || 0),
+            devices: sum.devices + Number(row.devices || 0),
+        }), { orders: 0, devices: 0 });
+    return {
+        total: count(),
+        pending: count(1),
+        approved: count(2, 3),
+        rejected: count(4),
+    };
+};
+
+/** Fitments entered by this user (Staff, Installer): counts and the latest ones, pending first. */
+const loadWork = async (userId) => {
+    const from = `FROM device_activation_request ar
+         OUTER APPLY (
+           SELECT TOP (1) s.fk_status FROM device_activation_request_status s
+           WHERE s.fk_ar_id = ar.id ORDER BY s.id DESC
+         ) st`;
+    const [[counts], recent] = await Promise.all([
+        safeQuery(
+            `SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN ISNULL(st.fk_status, 0) = 0 THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN ar.creation_time >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1) THEN 1 ELSE 0 END) AS this_month
+             ${from}
+             WHERE ar.fk_created_by = :userId`,
+            { userId },
+            [{ total: 0, pending: 0, this_month: 0 }]
+        ),
+        safeQuery(
+            `SELECT TOP (8) ar.id, ar.vehicle_no, ar.permit_holder_name AS customer, d.imei, ar.creation_time AS date,
+                    CAST(CASE WHEN ISNULL(st.fk_status, 0) = 0 THEN 1 ELSE 0 END AS bit) AS pending
+             ${from}
+             LEFT JOIN portal_device_master d ON d.device_id = ar.fk_device_id
+             WHERE ar.fk_created_by = :userId
+             ORDER BY CASE WHEN ISNULL(st.fk_status, 0) = 0 THEN 0 ELSE 1 END, ar.id DESC`,
+            { userId }
+        ),
+    ]);
+    const total = Number(counts?.total || 0);
+    const pending = Number(counts?.pending || 0);
+    return { total, pending, closed: total - pending, this_month: Number(counts?.this_month || 0), recent };
 };
 
 const buildLastSixMonths = (now = new Date()) => {
@@ -65,6 +129,7 @@ const Dashboard = async (req, res) => {
         const role = await roleModel.findOne({ where: { id: roleId, is_deleted: false }, raw: true });
         if (!role) return ResponseService.notFound(res, 'Role not found');
         const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
+        const subscriber = canSubscribe(role);
 
         const allActiveModules = await moduleModel.findAll({
             where: { is_deleted: false, status: true },
@@ -128,9 +193,12 @@ const Dashboard = async (req, res) => {
                     paymentByModule.set(p.module_id, entry);
                 }
             }
+            for (const [id, { expires_at }] of await getInheritedModules(userId, role, effective)) {
+                if (!paymentByModule.get(id)?.active) paymentByModule.set(id, { active: true, paid: true, starts_at: null, expires_at });
+            }
         }
 
-        const data = modules.map((m) => {
+        const allModules = modules.map((m) => {
             const total_menus = totalByModule.get(m.id) || 0;
 
             if (isAdmin) {
@@ -176,6 +244,9 @@ const Dashboard = async (req, res) => {
             };
         });
 
+        // Only a subscriber sees locked modules; others get just what they can open
+        const data = subscriber ? allModules : allModules.filter((m) => m.state === 'ACCESS_GRANTED');
+
         const summary = {
             total_modules: data.length,
             accessible_modules: data.filter((d) => d.state === 'ACCESS_GRANTED').length,
@@ -185,7 +256,7 @@ const Dashboard = async (req, res) => {
                 .reduce((sum, d) => sum + d.menu_count, 0),
         };
 
-        return ResponseService.success(res, 'Success', { is_admin: isAdmin, summary, modules: data });
+        return ResponseService.success(res, 'Success', { is_admin: isAdmin, can_subscribe: subscriber, summary, modules: data });
     } catch (error) {
         const dbMessages = error.original?.errors?.map((e) => e.message);
         console.error('Dashboard error:', dbMessages ?? error);
@@ -202,7 +273,10 @@ const DashboardOverview = async (req, res) => {
         const [user, role] = await Promise.all([
             userModel.findOne({
                 where: { id: userId, is_deleted: false },
-                include: [{ model: companyModel, as: 'company', attributes: ['id', 'name'] }],
+                include: [
+                    { model: companyModel, as: 'company', attributes: ['id', 'name'] },
+                    { model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename'] },
+                ],
             }),
             roleModel.findOne({ where: { id: roleId, is_deleted: false }, raw: true }),
         ]);
@@ -268,6 +342,9 @@ const DashboardOverview = async (req, res) => {
                 if (!prev || (entry.active && !prev.active) || (entry.active === prev.active && new Date(entry.expires_at || 0) > new Date(prev.expires_at || 0))) {
                     paymentByModule.set(p.module_id, entry);
                 }
+            }
+            for (const [id, { expires_at }] of await getInheritedModules(userId, role, effective)) {
+                if (!paymentByModule.get(id)?.active) paymentByModule.set(id, { active: true, starts_at: null, expires_at });
             }
         }
 
@@ -352,6 +429,17 @@ const DashboardOverview = async (req, res) => {
             }
         }
 
+        // Dashboard layout follows the user's current role type (null = admin or a role without a known type)
+        const roleType = isAdmin ? null : roleTypeOf(user.role);
+        const [orders, vehicleCount, live, work] = await Promise.all([
+            loadOrders({ userId, companyId, isAdmin, isSuperAdmin }),
+            roleType === USER_TYPES.CUSTOMER
+                ? safeScalar('SELECT COUNT(*) AS total FROM master_vehicle WHERE is_deleted = 0 AND user_id IN (:userIds)', { userIds: userIdsScope })
+                : null,
+            roleType === USER_TYPES.CUSTOMER ? getLiveSummary([userId]) : null,
+            [USER_TYPES.STAFF, USER_TYPES.INSTALLER].includes(roleType) ? loadWork(userId) : null,
+        ]);
+
         // 3. Devices & SIM Health
         const devFilters = ['d.is_deleted = 0', 'd.is_active = 1'];
         // Same rule as the Inventory screen: a device held by the logged-in user is Available to them
@@ -414,7 +502,35 @@ const DashboardOverview = async (req, res) => {
             []
         );
 
-        // Activation requests summary
+        // Dealer / Reseller: SIMs expired or expiring within 30 days, with the user holding the device
+        let simRenewals = null;
+        if ([USER_TYPES.DEALER, USER_TYPES.RESELLER].includes(roleType)) {
+            const rows = await safeQuery(
+                `SELECT d.device_id, d.uid, d.imei, s.valid_till_date,
+                        DATEDIFF(day, SYSDATETIMEOFFSET(), s.valid_till_date) AS days_left,
+                        CONCAT(um.first_name, ' ', ISNULL(um.last_name, '')) AS holder,
+                        COUNT(*) OVER () AS total
+                 FROM portal_device_master d
+                 CROSS APPLY (
+                   SELECT TOP (1) sim.valid_till_date
+                   FROM sim_master sim
+                   WHERE sim.fk_product_id = d.device_id
+                   ORDER BY CASE WHEN sim.iccid = d.iccid THEN 0 ELSE 1 END, sim.sim_id DESC
+                 ) s
+                 LEFT JOIN user_master um ON d.user_id = um.id
+                 WHERE ${devWhere} AND s.valid_till_date <= DATEADD(day, 30, SYSDATETIMEOFFSET())
+                 ORDER BY s.valid_till_date
+                 OFFSET 0 ROWS FETCH NEXT 8 ROWS ONLY`,
+                devReplacements,
+                []
+            );
+            simRenewals = {
+                total: Number(rows[0]?.total || 0),
+                list: rows.map(({ total: _total, holder, ...row }) => ({ ...row, holder: holder.trim() || '—' })),
+            };
+        }
+
+        // Activation requests summary (latest status 0 = pending, anything else = closed, same as the Fitment list)
         const actFilters = ['1 = 1'];
         const actReplacements = {};
         if (!isSuperAdmin) {
@@ -427,8 +543,8 @@ const DashboardOverview = async (req, res) => {
         }
         const [actSummary] = await safeQuery(
             `SELECT COUNT(*) AS total,
-                    SUM(CASE WHEN st.fk_status IN (1, 2) OR st.fk_status IS NULL THEN 1 ELSE 0 END) AS pending,
-                    SUM(CASE WHEN st.fk_status = 3 THEN 1 ELSE 0 END) AS approved
+                    SUM(CASE WHEN ISNULL(st.fk_status, 0) = 0 THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN ISNULL(st.fk_status, 0) <> 0 THEN 1 ELSE 0 END) AS approved
              FROM device_activation_request ar
              OUTER APPLY (
                SELECT TOP (1) s.fk_status
@@ -654,10 +770,16 @@ const DashboardOverview = async (req, res) => {
         return ResponseService.success(res, 'Success', {
             is_admin: isAdmin,
             is_super_admin: isSuperAdmin,
+            role_type: roleType,
+            orders,
+            vehicle_count: vehicleCount,
+            live,
+            work,
+            sim_renewals: simRenewals,
             user: {
                 id: user.id,
                 name: [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.user_name,
-                role: role.rolename || role.name,
+                role: user.role?.rolename || user.role?.name || role.rolename || role.name,
                 company_name: user.company?.name || '',
             },
             summary: {

@@ -19,6 +19,8 @@ import dashboardRouter from "./routes/paymentRoutes.js";
 import rolePermissionRouter from "./routes/roleMenuRoutes.js";
 import userPermissionRouter from "./routes/userPermissionRouter.js";
 import modulePlanRouter from "./routes/modulePlanRouter.js";
+import profileRouter from "./routes/profileRoutes.js";
+import moduleAccessRouter from "./routes/moduleAccessRoutes.js";
 import paymentRouter from "./routes/paymentOrderRouter.js";
 import reportsRoutes from "./routes/reportsRoutes.js";
 import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
@@ -71,6 +73,8 @@ app.use("/api/common", commonRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/user-permission', userPermissionRouter);
 app.use('/api/module-plan', modulePlanRouter);
+app.use('/api/profile', profileRouter);
+app.use('/api/module-access', moduleAccessRouter);
 app.use('/api/payment', paymentRouter);
 app.use('/api/report', reportsRoutes);
 app.use('/api/reportMaster',reportMasterRoutes )

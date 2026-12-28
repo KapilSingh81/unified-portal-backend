@@ -466,6 +466,27 @@ export const getLiveData = async ({ userIds = null, since = null } = {}) => {
     };
 };
 
+/**
+ * Dashboard counts from the same cache as Live Tracking, so both screens always agree.
+ * Every device has exactly one status; expired / expiring (next 30 days) are counted separately
+ * from the recharge date. Null until the first refresh has succeeded.
+ */
+export const getLiveSummary = async (userIds) => {
+    await ready;
+    if (!lastTickAt) return null;
+    const inScope = makeScopeFilter(userIds);
+    const summary = { total: 0, running: 0, idle: 0, stop: 0, inactive: 0, nodata: 0, expiring: 0, expired: 0 };
+    for (const entry of cache.values()) {
+        if (!inScope(entry)) continue;
+        summary.total++;
+        summary[entry.activity]++;
+        const days = entry.base.PointValidity?.Days;
+        if (days == null) continue;
+        if (days < 0) summary.expired++;
+        else if (days <= 30) summary.expiring++;
+    }
+    return summary;
+};
 
 /** Run `fn` after every successful refresh. Returns an unsubscribe function. */
 export const onLiveTick = (fn) => {

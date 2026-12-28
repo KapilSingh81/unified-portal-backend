@@ -1,8 +1,20 @@
 import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid, isBool } from "../utils/validate.js";
+import { getPermissionScope, limitToScope } from "../utils/moduleAccess.js";
+import { getActor } from "../utils/helper.js";
+import { canManageRole } from "../utils/userType.js";
 import { logAction } from "../utils/auditLog.js";
 import { roleModel, menuModel, moduleModel, rolePermissionMappingModel } from "../models/index.js";
+
+const NOT_YOURS = 'You can only manage the roles under you in your own company';
+
+/** Admin: any role. Manufacturer: roles under them, limited to the menus they can hand out. */
+const roleScope = async (req, role) => {
+    const actor = await getActor(req.userId);
+    const scope = await getPermissionScope(actor);
+    return !scope.error && !canManageRole(actor, role) ? { error: NOT_YOURS } : scope;
+};
 
 const FLAGS = ['can_view', 'can_add', 'can_edit', 'can_delete'];
 
@@ -30,7 +42,7 @@ const Save = async (req, res) => {
 
             byMenu.set(p.menu_id, row);
         }
-        const rows = [...byMenu.values()];
+        let rows = [...byMenu.values()];
 
         const role = await roleModel.findOne({ where: { id: role_id, is_deleted: false } });
         if (!role) return ResponseService.notFound(res, 'Role not found');
@@ -42,10 +54,16 @@ const Save = async (req, res) => {
             }
         }
 
-        const oldValues = await rolePermissionMappingModel.findAll({ where: { role_id }, raw: true });
+        const scope = await roleScope(req, role);
+        if (scope.error) return ResponseService.forbidden(res, scope.error);
+        rows = limitToScope(rows, scope.flags);
+        // A manufacturer replaces only the menus they see; the others stay as the admin left them
+        const where = scope.flags ? { role_id, menu_id: [...scope.flags.keys()] } : { role_id };
+
+        const oldValues = await rolePermissionMappingModel.findAll({ where, raw: true });
 
         await sequelize.transaction(async (transaction) => {
-            await rolePermissionMappingModel.destroy({ where: { role_id }, transaction });
+            await rolePermissionMappingModel.destroy({ where, transaction });
             if (rows.length) {
                 await rolePermissionMappingModel.bulkCreate(rows.map((r) => ({ role_id, ...r })), { transaction });
             }
@@ -67,6 +85,11 @@ const List = async (req, res) => {
         const { role_id } = req.query;
         if (!isUuid(role_id)) return ResponseService.badRequest(res, 'Valid role id is required');
 
+        const role = await roleModel.findOne({ where: { id: role_id, is_deleted: false } });
+        if (!role) return ResponseService.notFound(res, 'Role not found');
+        const scope = await roleScope(req, role);
+        if (scope.error) return ResponseService.forbidden(res, scope.error);
+
         const [menus, permissions] = await Promise.all([
             menuModel.findAll({
                 where: { is_deleted: false },
@@ -87,7 +110,7 @@ const List = async (req, res) => {
         ]);
 
         const permByMenu = new Map(permissions.map((p) => [p.menu_id, p]));
-        const data = menus.map(({ module, ...m }) => {
+        const data = menus.filter((m) => !scope.flags || scope.flags.has(m.id)).map(({ module, ...m }) => {
             const p = permByMenu.get(m.id);
             const flags = Object.fromEntries(FLAGS.map((f) => [f, p?.[f] ?? false]));
             return {
@@ -113,6 +136,11 @@ const remove = async (req, res) => {
 
         const row = await rolePermissionMappingModel.findByPk(id);
         if (!row) return ResponseService.notFound(res, 'Permission mapping not found');
+
+        const role = await roleModel.findByPk(row.role_id);
+        const scope = await roleScope(req, role);
+        if (scope.error) return ResponseService.forbidden(res, scope.error);
+        if (scope.flags && !scope.flags.has(row.menu_id)) return ResponseService.forbidden(res, NOT_YOURS);
 
         const oldValues = row.toJSON();
         await row.destroy();

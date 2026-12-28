@@ -9,7 +9,8 @@ import { modulePlanModel } from "../models/modulePlanModel.js";
 import { paymentOrderModel } from "../models/paymentOrderModel.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { userPermissionMappingModel } from "../models/userPermissionModel.js";
-import { syncUserPermissions } from "../utils/helper.js";
+import { getActor, syncUserPermissions } from "../utils/helper.js";
+import { canSubscribe } from "../utils/userType.js";
 
 const razorpay = new Razorpay({
     key_id: process.env.RAZORPAY_KEY_ID,
@@ -25,6 +26,11 @@ const addDays = (date, days) => {
 // Step 1: the user picked a plan -> create the Razorpay order. Amount comes from the DB.
 const CreateOrder = async (req, res) => {
     try {
+        const actor = await getActor(req.userId);
+        if (!canSubscribe(actor?.user.role)) {
+            return ResponseService.forbidden(res, 'Only a manufacturer can buy a subscription');
+        }
+
         const { plan_id } = req.body;
         if (!isUuid(plan_id)) return ResponseService.badRequest(res, 'Valid plan id is required');
 

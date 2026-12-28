@@ -1,5 +1,5 @@
 import express from 'express';
-import { Create, deleteUser, GetById, List, update } from '../controller/userController.js';
+import { AssignableRoles, Create, deleteUser, GetById, List, update } from '../controller/userController.js';
 import Auth from '../middleware/auth.js';
 
 const userRouter = express.Router();
@@ -19,8 +19,9 @@ const userRouter = express.Router();
  *     description: >
  *       Admin can always create users. A non-admin can create users only if
  *       is_subchild_create is true for them. The new user's parentId is always
- *       the logged-in creator, and a non-admin creator can only assign the User role
- *       inside their own company.
+ *       the logged-in creator. Admin creates Manufacturers; a Manufacturer creates Staff,
+ *       Dealer, Reseller and Customer; a Dealer or Reseller creates Customers. A non-admin
+ *       creates users only inside their own company.
  *     tags: [User]
  *     security:
  *       - bearerAuth: []
@@ -65,13 +66,34 @@ const userRouter = express.Router();
  *                 type: boolean
  *                 default: false
  *                 description: If true, the new user can create their own sub-users
+ *               profile:
+ *                 type: object
+ *                 description: >
+ *                   Company details, saved in user_profile. Required fields depend on the role type:
+ *                   Manufacturer needs org_name, gst_no, pan_no, address, state, city and pincode;
+ *                   Dealer and Reseller the same with optional GST/PAN; all optional for Customer, Staff and Installer.
+ *                   Aadhaar and the other personal details are optional for every type.
+ *                 properties:
+ *                   org_name: { type: string }
+ *                   gst_no: { type: string, example: 27ABCDE1234F1Z5 }
+ *                   pan_no: { type: string, example: ABCDE1234F }
+ *                   address: { type: string }
+ *                   pk_state_id: { type: integer }
+ *                   pk_city_id: { type: integer }
+ *                   pin_code: { type: string, example: "400001" }
+ *                   aadhaar_no: { type: string, example: "234567890123" }
+ *                   date_of_birth: { type: string, format: date }
+ *                   gender: { type: string, enum: [Male, Female, Other] }
+ *                   father_name: { type: string }
+ *                   alternate_mobile: { type: string }
+ *                   logo: { type: string, description: "Base64 PNG/JPG, max 2 MB (Manufacturer only)" }
  *     responses:
  *       201:
  *         description: User created successfully
  *       400:
  *         description: Validation error, user name already exists or email already exists
  *       403:
- *         description: Not allowed to create users, wrong company, or role other than User
+ *         description: Not allowed to create users, wrong company, or a role the creator cannot assign
  *       404:
  *         description: Creator, company or role not found
  */
@@ -179,6 +201,32 @@ userRouter.get('/list', Auth, List);
 
 /**
  * @swagger
+ * /api/user/assignable-roles:
+ *   get:
+ *     summary: Roles the logged-in user can give to a new user
+ *     description: >
+ *       Each role has a type (MANUFACTURER, STAFF, DEALER, RESELLER, CUSTOMER) that decides the form fields.
+ *       "missing" lists allowed types that have no active role in the company yet.
+ *     tags: [User]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: company_id
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Required for admin; others always get their own company.
+ *     responses:
+ *       200:
+ *         description: Roles and missing types
+ *       400:
+ *         description: Valid company id is required
+ */
+userRouter.get('/assignable-roles', Auth, AssignableRoles);
+
+/**
+ * @swagger
  * /api/user/{id}:
  *   get:
  *     summary: Get a single user
@@ -212,7 +260,7 @@ userRouter.get('/:id', Auth, GetById);
  *     summary: Update a user (send only the fields to change)
  *     description: >
  *       Admin can update any user. A non-admin can update only users in their own
- *       sub-tree and can assign only the User role. Changing the role removes the
+ *       sub-tree. A new role must be one the logged-in user can create. Changing the role removes the
  *       user's user-level permission overrides, so the new role's permissions apply.
  *       is_subchild_create can be changed only by admin or by the user's direct
  *       parent (who must have the permission themselves).
@@ -254,6 +302,27 @@ userRouter.get('/:id', Auth, GetById);
  *                 type: boolean
  *               is_subchild_create:
  *                 type: boolean
+ *               profile:
+ *                 type: object
+ *                 description: >
+ *                   Company details, saved in user_profile. Required fields depend on the role type:
+ *                   Manufacturer needs org_name, gst_no, pan_no, address, state, city and pincode;
+ *                   Dealer and Reseller the same with optional GST/PAN; all optional for Customer, Staff and Installer.
+ *                   Aadhaar and the other personal details are optional for every type.
+ *                 properties:
+ *                   org_name: { type: string }
+ *                   gst_no: { type: string, example: 27ABCDE1234F1Z5 }
+ *                   pan_no: { type: string, example: ABCDE1234F }
+ *                   address: { type: string }
+ *                   pk_state_id: { type: integer }
+ *                   pk_city_id: { type: integer }
+ *                   pin_code: { type: string, example: "400001" }
+ *                   aadhaar_no: { type: string, example: "234567890123" }
+ *                   date_of_birth: { type: string, format: date }
+ *                   gender: { type: string, enum: [Male, Female, Other] }
+ *                   father_name: { type: string }
+ *                   alternate_mobile: { type: string }
+ *                   logo: { type: string, description: "Base64 PNG/JPG, max 2 MB (Manufacturer only)" }
  *     responses:
  *       200:
  *         description: User updated successfully

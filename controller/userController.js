@@ -6,31 +6,74 @@ import { isUuid, isNonEmpty } from "../utils/validate.js";
 import { logAction } from "../utils/auditLog.js";
 import {
     companyModel, roleModel, parentUserMappingModel,
-    userModel,
+    userModel, user_profile,
 } from "../models/index.js";
 import { userPermissionMappingModel } from "../models/userPermissionModel.js";
 import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
+import { saveUploadedAsset } from "../utils/portalHelpers.js";
+import {
+    allowedTypesFor, canAssignRole, canHaveSubUsers, isValidMobile, readProfile, roleTypeOf, USER_TYPES,
+} from "../utils/userType.js";
 
 const SAFE_ATTRS = { exclude: ['password'] };
 const INCLUDE = [
     { model: roleModel, as: 'role', attributes: ['id', 'name', 'rolename'] },
     { model: companyModel, as: 'company', attributes: ['id', 'name'] },
 ];
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ADMIN_ROLE_NAME = 'Admin';
-const USER_ROLE_NAME = 'User';
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOGO_FOLDER = 'company-logos';
 
 // Last 10 digits, so "+91 98765-43210" and "9876543210" count as the same number.
-const contactKey = (v) => String(v ?? '').replace(/\D/g, '').slice(-10);
+export const contactKey = (v) => String(v ?? '').replace(/\D/g, '').slice(-10);
 
 /** Another active user (any company, same as email) already holding this contact number. */
-const findContactOwner = (contact, excludeId = null) => {
+export const findContactOwner = (contact, excludeId = null) => {
     const key = contactKey(contact);
     if (!key) return null;
     const stored = [' ', '-', '+', '(', ')'].reduce((expr, ch) => fn('REPLACE', expr, ch, ''), col('contact'));
     const conditions = [{ is_deleted: false }, sqlWhere(fn('RIGHT', stored, 10), key)];
     if (excludeId) conditions.push({ id: { [Op.ne]: excludeId } });
     return userModel.findOne({ where: { [Op.and]: conditions }, attributes: ['id'] });
+};
+
+/** Profile as written to the audit log: the Aadhaar number is never copied there in full. */
+export const loggableProfile = ({ aadhaar_no, ...profile }) =>
+    ({ ...profile, ...(aadhaar_no ? { aadhaar_no: `XXXXXXXX${aadhaar_no.slice(-4)}` } : {}) });
+
+/** Creates or updates the 1:1 user_profile row. */
+export const saveProfile = async ({ user, values, logo, actorId, transaction }) => {
+    const row = { ...values, company_id: user.company_id, updated_by: actorId, updated_on: new Date() };
+    if (logo) {
+        row.profile_image_path = `${LOGO_FOLDER}/${saveUploadedAsset(logo.buffer, LOGO_FOLDER, 'logo', logo.ext)}`;
+    }
+    const existing = await user_profile.findOne({ where: { user_id: user.id }, transaction });
+    if (existing) return existing.update(row, { transaction });
+    return user_profile.create({ ...row, user_id: user.id }, { transaction });
+};
+
+/** Roles the logged-in user can give to a new user, with the user type that decides the form fields. */
+const AssignableRoles = async (req, res) => {
+    try {
+        const actor = await getActor(req.userId);
+        if (!actor) return ResponseService.notFound(res, 'User not found');
+
+        const company_id = actor.isAdmin ? req.query.company_id : actor.user.company_id;
+        if (!isUuid(company_id)) return ResponseService.badRequest(res, 'Valid company id is required');
+
+        const rows = await roleModel.findAll({
+            where: { company_id, is_deleted: false, status: true },
+            attributes: ['id', 'name', 'rolename'],
+            order: [['name', 'ASC']],
+        });
+        const roles = rows
+            .filter((role) => canAssignRole(actor, role))
+            .map((role) => ({ ...role.toJSON(), type: roleTypeOf(role) }));
+        const found = new Set(roles.map((r) => r.type));
+        const missing = (allowedTypesFor(actor) ?? []).filter((type) => !found.has(type));
+        return ResponseService.success(res, 'Success', { roles, missing });
+    } catch (error) {
+        return ResponseService.error(res, error.message);
+    }
 };
 
 const canManage = async (actor, targetId) => {
@@ -49,7 +92,7 @@ const Create = async (req, res) => {
 
         const {
             company_id, role_id, user_name, password, status,
-            firstName, lastName, email, contact, is_subchild_create,
+            firstName, lastName, email, contact, is_subchild_create, profile,
         } = req.body;
 
         if (!isUuid(company_id)) return ResponseService.badRequest(res, 'Valid company id is required');
@@ -74,10 +117,16 @@ const Create = async (req, res) => {
         const role = await roleModel.findOne({ where: { id: role_id, company_id, is_deleted: false } });
         if (!role) return ResponseService.notFound(res, 'Role not found for this company');
 
-        // Sub-users (child, grandchild, ...) can only be User role
-        if (!actor.isAdmin && role.name !== USER_ROLE_NAME) {
-            return ResponseService.error(res, 'Sub-users can only be created with the User role', 403);
+        // Admin -> Manufacturer; Manufacturer -> any role of the company except Manufacturer and Admin; Dealer, Reseller -> Customer
+        if (!canAssignRole(actor, role)) {
+            return ResponseService.forbidden(res, 'You are not allowed to create a user with this role');
         }
+        const type = roleTypeOf(role);
+        if (type && !isValidMobile(contact)) {
+            return ResponseService.badRequest(res, 'Valid 10-digit mobile number is required');
+        }
+        const { error: profileError, values: profileValues, logo } = await readProfile(type, profile);
+        if (profileError) return ResponseService.badRequest(res, profileError);
 
         const exists = await userModel.findOne({ where: { company_id, user_name: user_name.trim(), is_deleted: false } });
         if (exists) return ResponseService.badRequest(res, 'User name already exist');
@@ -90,22 +139,30 @@ const Create = async (req, res) => {
             return ResponseService.badRequest(res, 'Contact number already exist');
         }
 
-        const user = await userModel.create({
-            company_id,
-            role_id,
-            user_name: user_name.trim(),
-            password: await bcrypt.hash(password, 10),
-            status: status ?? true,
-            first_name: firstName.trim(),
-            last_name: lastName?.trim() || null,
-            email: emailLower,
-            contact: contact?.trim() || null,
-            parentId: actor.user.id,
-            is_subchild_create: !!is_subchild_create,
+        const { user, savedProfile } = await sequelize.transaction(async (transaction) => {
+            const user = await userModel.create({
+                company_id,
+                role_id,
+                user_name: user_name.trim(),
+                password: await bcrypt.hash(password, 10),
+                status: status ?? true,
+                first_name: firstName.trim(),
+                last_name: lastName?.trim() || null,
+                email: emailLower,
+                contact: contact?.trim() || null,
+                parentId: actor.user.id,
+                // A manufacturer creates its own staff, dealers and customers, so the flag is on unless switched off
+                is_subchild_create: canHaveSubUsers(type) && !!(is_subchild_create ?? type === USER_TYPES.MANUFACTURER),
+            }, { transaction });
+            const savedProfile = profileValues
+                ? await saveProfile({ user, values: profileValues, logo, actorId: actor.user.id, transaction })
+                : null;
+            return { user, savedProfile };
         });
 
         const data = user.toJSON();
         delete data.password;
+        if (savedProfile) data.profile = loggableProfile(savedProfile.toJSON());
         await logAction({ userId: req.userId, tableName: 'user_master', actionType: 'CREATE', recordId: user.id, newValues: data });
 
         const provision = await provisionEmployee({
@@ -215,7 +272,8 @@ const GetById = async (req, res) => {
         }
         const user = await userModel.findOne({ where: { id, is_deleted: false }, attributes: SAFE_ATTRS, include: INCLUDE });
         if (!user) return ResponseService.notFound(res, 'User not found');
-        return ResponseService.success(res, 'Success', user);
+        const profile = await user_profile.findOne({ where: { user_id: id }, raw: true });
+        return ResponseService.success(res, 'Success', { ...user.toJSON(), role_type: roleTypeOf(user.role), profile });
     } catch (error) {
         return ResponseService.error(res, error.message);
     }
@@ -237,7 +295,7 @@ const update = async (req, res) => {
 
         const {
             user_name, role_id, password, status, firstName, lastName,
-            email, contact, is_subchild_create,
+            email, contact, is_subchild_create, profile,
         } = req.body;
         const changes = {};
         let roleChanged = false;
@@ -252,16 +310,17 @@ const update = async (req, res) => {
         }
         if (role_id !== undefined) {
             if (!isUuid(role_id)) return ResponseService.badRequest(res, 'Invalid role id');
-            const role = await roleModel.findOne({ where: { id: role_id, company_id: user.company_id, is_deleted: false } });
-            if (!role) return ResponseService.notFound(res, 'Role not found for this company');
-            if (!actor.isAdmin && role.name !== USER_ROLE_NAME) {
-                return ResponseService.error(res, 'Sub-users can only have the User role', 403);
-            }
-            if (role_id !== user.role_id) {
+            if (lc(role_id) !== lc(user.role_id)) {
+                const role = await roleModel.findOne({ where: { id: role_id, company_id: user.company_id, is_deleted: false } });
+                if (!role) return ResponseService.notFound(res, 'Role not found for this company');
+                if (!canAssignRole(actor, role)) {
+                    return ResponseService.forbidden(res, 'You are not allowed to assign this role');
+                }
                 changes.role_id = role_id;
                 roleChanged = true;
             }
         }
+        const type = roleTypeOf(await roleModel.findByPk(changes.role_id ?? user.role_id));
         if (password !== undefined) {
             if (!isNonEmpty(password) || password.length < 6) {
                 return ResponseService.badRequest(res, 'Password must be at least 6 characters');
@@ -291,12 +350,16 @@ const update = async (req, res) => {
             if (contactKey(contact) !== contactKey(user.contact) && (await findContactOwner(contact, id))) {
                 return ResponseService.badRequest(res, 'Contact number already exist');
             }
+            if (type && contactKey(contact) !== contactKey(user.contact) && !isValidMobile(contact)) {
+                return ResponseService.badRequest(res, 'Valid 10-digit mobile number is required');
+            }
             changes.contact = contact?.trim() || null;
         }
 
         // Admin, or the direct parent (who must hold the permission), can change the flag
         if (is_subchild_create !== undefined) {
-            const isParent = user.parentId === actor.user.id;
+            // parentId is a uniqueidentifier (upper case), id is char(36)
+            const isParent = lc(user.parentId) === lc(actor.user.id);
             if (!actor.isAdmin && !isParent) {
                 return ResponseService.error(res, 'Only admin or the parent user can change this permission', 403);
             }
@@ -305,12 +368,24 @@ const update = async (req, res) => {
             }
             changes.is_subchild_create = !!is_subchild_create;
         }
+        if (!canHaveSubUsers(type)) changes.is_subchild_create = false;
+
+        // Old clients that send no profile keep working; a new role needs its own profile details
+        let profileInput = { values: null, logo: null };
+        if (profile !== undefined || roleChanged) {
+            profileInput = await readProfile(type, profile);
+            if (profileInput.error) return ResponseService.badRequest(res, profileInput.error);
+        }
 
         const oldValues = user.toJSON();
         delete oldValues.password;
+        let savedProfile = null;
 
         await sequelize.transaction(async (transaction) => {
             await user.update(changes, { transaction });
+            if (profileInput.values) {
+                savedProfile = await saveProfile({ user, ...profileInput, actorId: actor.user.id, transaction });
+            }
             if (roleChanged) {
                 await userPermissionMappingModel.destroy({ where: { user_id: id }, transaction });
             }
@@ -318,6 +393,7 @@ const update = async (req, res) => {
 
         const data = user.toJSON();
         delete data.password;
+        if (savedProfile) data.profile = loggableProfile(savedProfile.toJSON());
         await logAction({ userId: req.userId, tableName: 'user_master', actionType: 'UPDATE', recordId: id, oldValues, newValues: data });
         return ResponseService.success(res, 'User updated successfully', data);
     } catch (error) {
@@ -365,4 +441,4 @@ const deleteUser = async (req, res) => {
     }
 };
 
-export { Create, List, GetById, update, deleteUser };
+export { AssignableRoles, Create, List, GetById, update, deleteUser };

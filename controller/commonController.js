@@ -6,14 +6,20 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
-import { parseDateTime, getSubtreeIds } from "../utils/helper.js";
+import { parseDateTime, getActor, getSubtreeIds } from "../utils/helper.js";
+import { canManageRole, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
 export const companyDDList = async (req, res) => {
     try {
+        const actor = await getActor(req.userId);
+        if (!actor) return ResponseService.notFound(res, 'User not found');
+        // Non-admin works only inside the own company
+        const where = { is_deleted: false };
+        if (!seesAllRoles(actor)) where.id = actor.user.company_id;
         const companyData = await companyModel.findAll({
-            where: { is_deleted: false },
+            where,
             order: [['id', 'DESC']],
             attributes: ['id', 'name']
         });
@@ -21,7 +27,7 @@ export const companyDDList = async (req, res) => {
 
     } catch (error) {
         console.error(error.message);
-        return ResponseService.error(error.message);
+        return ResponseService.error(res, error.message);
 
     }
 };
@@ -33,12 +39,14 @@ export const roleDDList = async (req, res) => {
             return ResponseService.badRequest(res, 'Valid company id is required');
         }
 
+        const actor = await getActor(req.userId);
+        if (!actor) return ResponseService.notFound(res, 'User not found');
         const roles = await roleModel.findAll({
             where: { company_id, is_deleted: false, status: true },
             order: [['rolename', 'ASC'], ['name', 'ASC']],
-            attributes: ['id', 'name', 'rolename'],
+            attributes: ['id', 'company_id', 'name', 'rolename'],
         });
-        return ResponseService.success(res, 'Success', roles);
+        return ResponseService.success(res, 'Success', roles.filter((role) => canManageRole(actor, role)));
     } catch (error) {
         console.error(error.message);
         return ResponseService.error(res, error.message);

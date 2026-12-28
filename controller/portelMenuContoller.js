@@ -3,14 +3,12 @@ import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
+import { canGiveModules, canSubscribe } from "../utils/userType.js";
+import { getInheritedModules, isFixedSidebarModule, needsExplicitEdit } from "../utils/moduleAccess.js";
+
+export { isFixedSidebarModule };
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
-const FIXED_SIDEBAR_MODULE_ID = (process.env.SYSTEM_SETUP_MODULE_ID || 'a0b3158b-733b-4e67-8d8e-9b1a8758a5f1').toLowerCase();
-
-/** Fixed sidebar module (matched by stable ID or root '/' URL so renaming it in UI always works). */
-export const isFixedSidebarModule = (mod) =>
-    Boolean(mod && (String(mod.id).toLowerCase() === FIXED_SIDEBAR_MODULE_ID || mod.url === '/'));
-
 const byDisplayOrder = (a, b) =>
     (a.display_order ?? Number.MAX_SAFE_INTEGER) - (b.display_order ?? Number.MAX_SAFE_INTEGER);
 
@@ -86,9 +84,10 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 can_edit: false,
                 can_delete: false,
             },
-            {
+            // Manufacturer: plans and payment. Admin: opens every module. No other role has this page.
+            ...(isAdmin || canSubscribe(role) ? [{
                 id: 'subscriptions',
-                label: 'Subscriptions',
+                label: canSubscribe(role) ? 'Subscriptions' : 'Modules',
                 route: '/portal/subscriptions',
                 iconPath: 'fa-solid fa-layer-group',
                 section: 'Overview',
@@ -97,8 +96,21 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 can_add: false,
                 can_edit: false,
                 can_delete: false,
-            },
+            }] : []),
+            ...(!isAdmin && canGiveModules(role) ? [{
+                id: 'module-access',
+                label: 'Module Access',
+                route: '/portal/module-access',
+                iconPath: 'fa-solid fa-user-lock',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: false,
+                can_edit: true,
+                can_delete: false,
+            }] : []),
         ];
+        const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
 
         const activeModules = await moduleModel.findAll({
             where: { is_deleted: false, status: true },
@@ -117,7 +129,6 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 raw: true,
             });
             allSidebarMenus.sort(byDisplayOrder);
-            const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
             const menusByModule = new Map();
             for (const menu of allSidebarMenus) {
                 if (!menusByModule.has(menu.module_id)) menusByModule.set(menu.module_id, []);
@@ -146,6 +157,21 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
             }
         }
 
+        // Modules the manufacturer gave to this user, straight in the sidebar
+        for (const { module, menus } of (await getInheritedModules(userId, role, effective)).values()) {
+            menus.sort(byDisplayOrder);
+            const { rootsByModule, toItem } = buildModuleMenuTree(menus.filter((m) => canShowDriverMenu(m, effective)), effective, false);
+            defaultMenus.push({
+                id: module.id,
+                label: module.name,
+                iconPath: module.icon ?? undefined,
+                section: 'Modules',
+                is_module: true,
+                can_view: true,
+                children: (rootsByModule.get(menus[0].module_id) ?? []).map(toItem),
+            });
+        }
+
         return { is_admin: isAdmin, menus: defaultMenus, modules: defaultMenus };
     }
 
@@ -161,6 +187,8 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
 
     const isSidebarModule = isFixedSidebarModule(modules[0]);
 
+    const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
+    let inherited = false;
     if (!isAdmin && !isSidebarModule) {
         const now = new Date();
         const payments = await userModulePaymentModel.findAll({
@@ -169,8 +197,9 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
             raw: true,
         });
         const hasActivePayment = payments.some((p) => !p.expires_at || new Date(p.expires_at) > now);
-        if (!hasActivePayment) {
-            return { paymentRequired: true, module: modules[0], is_admin: false, menus: [], modules: [] };
+        inherited = !hasActivePayment && (await getInheritedModules(userId, role, effective)).has(modules[0].id);
+        if (!hasActivePayment && !inherited) {
+            return { canSubscribe: canSubscribe(role), paymentRequired: true, module: modules[0], is_admin: false, menus: [], modules: [] };
         }
     }
 
@@ -196,14 +225,10 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     }
 
     menus.sort(byDisplayOrder);
-    const effective = isAdmin ? new Map() : await getEffectivePermissions(userId, roleId);
     const hasExplicitModulePerms = !isAdmin && menus.some((m) => effective.has(m.id));
-    const grantFullAccess = isAdmin || (!isSidebarModule && !hasExplicitModulePerms);
+    const grantFullAccess = isAdmin || (!isSidebarModule && !inherited && !hasExplicitModulePerms);
 
-    // Modules whose pages need explicit edit/delete grants, identified by menu URL (not by renameable name).
-    const strictUrlPrefixes = ['/portal/inventory/', '/portal/fitment/'];
-    const requireExplicitEditAndDelete = !isAdmin
-        && menus.some((m) => strictUrlPrefixes.some((prefix) => m.url?.startsWith(prefix)));
+    const requireExplicitEditAndDelete = !isAdmin && needsExplicitEdit(menus);
     const visibleMenus = isAdmin ? menus : menus.filter((m) => canShowDriverMenu(m, effective));
     const { rootsByModule, toItem } = buildModuleMenuTree(visibleMenus, effective, grantFullAccess, requireExplicitEditAndDelete);
 
@@ -267,7 +292,9 @@ const MyMenus = async (req, res) => {
         if (!result) return ResponseService.notFound(res, 'Role not found');
         if (result.notFound) return ResponseService.notFound(res, 'Module not found');
         if (result.paymentRequired) {
-            return ResponseService.forbidden(res, 'Please complete the payment to use this module');
+            return ResponseService.forbidden(res, result.canSubscribe
+                ? 'Please complete the payment to use this module'
+                : 'This module has not been given to you');
         }
         return ResponseService.success(res, 'Success', result);
     } catch (error) {

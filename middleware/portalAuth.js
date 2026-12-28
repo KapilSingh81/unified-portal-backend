@@ -2,6 +2,7 @@ import { menuModel, userModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { getActor, getSubtreeIds } from "../utils/helper.js";
 import { getEffectivePermissions, ADMIN_ROLES } from "../utils/permission.js";
+import { getClosedModuleCheck } from "../utils/moduleAccess.js";
 import ResponseService from "../utils/httpService.js";
 import Auth from "./auth.js";
 
@@ -96,7 +97,9 @@ export const checkMenuAccess = (menuNamesOrUrls = [], flag = "can_view") => {
       if (!matched.length) return next();
 
       const perms = await getEffectivePermissions(req.userId, req.roleId);
-      let allowed = matched.some((m) => perms.get(m.id)?.[flag] === true);
+      // A permission counts only while the module itself is open for this user
+      const isClosed = await getClosedModuleCheck(req.userId, req.actor?.user?.role, perms);
+      let allowed = matched.some((m) => !isClosed(m.module_id) && perms.get(m.id)?.[flag] === true);
       if (!allowed) {
         const now = new Date();
         const moduleIds = [...new Set(matched.map((m) => m.module_id).filter(Boolean))];
