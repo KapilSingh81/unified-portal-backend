@@ -7,6 +7,7 @@ const router = Router();
 router.use(...portalAuth);
 const requireFitment = (flag) => requireMenuPermission(["/portal/fitment/records"], flag);
 router.post("/List", requireFitment(), controller.ListFitments);
+router.post("/GetCertificateInfo", requireFitment(), controller.GetCertificateInfo);
 router.post("/LookupDevice", requireFitment("can_add"), controller.LookupDevice);
 router.post("/Save", requireFitment("can_add"), controller.SaveFitment);
 router.post("/Export", requireFitment(), controller.ExportFitments);

@@ -1,6 +1,8 @@
 import { Op } from "sequelize";
 import { isUuid } from "../../utils/validate.js";
 import { device_activation_request, portal_device_master } from "../../models/index.js";
+import { user_profile } from "../../models/account/userProfileModel.js";
+import { getLiveData } from "../trackingService/liveDataService.js";
 import { customerDeviceValidityModel } from "../../models/customerDeviceValidityModel.js";
 import { asFitmentOwner, resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import * as activation from "../deviceService/deviceActivationService.js";
@@ -102,6 +104,31 @@ export async function save(body, actor) {
   const existing = await device_activation_request.findOne({ where: { fk_device_id: device.device_id }, raw: true });
   if (existing) return { status: 409, message: "Fitment already exists for this device" };
   return activation.addActivationInfo({ ...body, vehicle_no: vehicle.reg_no, device_imei: imei, user_id: device.user_id, fk_owner_id: device.user_id, company_id: device.company_id }, actor);
+}
+
+/** What the certificate needs beside the list row: last GPS packet of this device only, and the company logo. */
+export async function certificateInfo(body, actor) {
+  const id = Number(body.fk_ar_id);
+  if (!Number.isSafeInteger(id) || id < 1) return { status: 400, message: "Invalid fitment record" };
+  const request = await device_activation_request.findOne({ where: {
+    id, ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
+  }, raw: true });
+  const device = request && await scopedDevice({ device_id: request.fk_device_id }, actor);
+  if (!device) return { status: 404, message: "Fitment record not found" };
+
+  const { devices } = await getLiveData({ userIds: [device.user_id] });
+  const packet = devices.find((d) => d.Device.DeviceImei === String(device.imei))?.Eventdata;
+  const gps = packet ? {
+    Latitude: packet.Latitude, Longitude: packet.Longitude, GpsStatus: packet.GpsStatus,
+    GpsTimestamp: packet.GpsTimestamp, Location: packet.Location,
+  } : null;
+
+  // Logo of the login user; for a Technician that of its Manufacturer
+  const sameCompany = String(device.company_id).toLowerCase() === String(actor.companyId).toLowerCase();
+  const profile = sameCompany
+    ? await user_profile.findOne({ where: { user_id: actor.fitmentOwnerId }, attributes: ["profile_image_path"], raw: true })
+    : null;
+  return { status: 200, message: "Certificate details fetched", data: { gps, logo_path: profile?.profile_image_path ?? null } };
 }
 
 export async function change(action, body, actor) {

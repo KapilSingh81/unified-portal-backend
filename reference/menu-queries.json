@@ -606,6 +606,13 @@
         "kind": "check"
       },
       {
+        "title": "Certificate GPS and logo",
+        "query": "SELECT ar.id,d.device_id,d.imei,le.gps_status,le.latitude,le.longitude,le.location,le.gps_time_stamp FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id LEFT JOIN dbo.customer_device cd ON cd.device_imei=d.imei LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE ar.id=@fk_ar_id AND d.is_deleted=0 AND ar.company_id=@company_id;\nSELECT profile_image_path FROM dbo.user_profile WHERE user_id=@actor_id;",
+        "apiKey": "fitmentCertificateInfo",
+        "endpoint": "Fitment/GetCertificateInfo",
+        "kind": "check"
+      },
+      {
         "title": "IMEI Lookup / Registration Type dropdown",
         "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;",
         "apiKey": "fitmentLookupDevice",
