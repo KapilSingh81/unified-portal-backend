@@ -1,6 +1,7 @@
 import { respond } from "../../utils/portalHelpers.js";
 import * as dl from "../../services/masterService/driverDlService.js";
-import { allowedCustomer } from "../../services/masterService/vehicleMasterService.js";
+import { asOwner } from "../../middleware/portalAuth.js";
+import { allowedCustomer, isStaffForOwner } from "../../services/masterService/vehicleMasterService.js";
 import Response from "../../utils/httpService.js";
 import * as service from "../../services/masterService/driverMasterService.js";
 
@@ -9,8 +10,9 @@ export const handleDriver = action => async (req, res) => {
   const actor = { ...req.actor };
   if (!actor.companyId || !actor.userId) return Response.forbidden(res, "Company context required");
   try {
-    actor.customerId = await allowedCustomer(actor, (action === "list" || action === "detail") ? query.user_id : body?.user_id);
+    actor.customerId = await allowedCustomer(asOwner(actor), (action === "list" || action === "detail") ? query.user_id : body?.user_id);
     if (!actor.customerId) return Response.badRequest(res, "Please select a valid customer");
+    actor.customerIsStaff = await isStaffForOwner(actor.customerId);
     if (action === "list") return Response.success(res, "Drivers fetched", await service.listDrivers(actor, query));
     const id = Number(action === "detail" ? query.pk_driver_id : body?.pk_driver_id);
     if (action !== "add" && (!Number.isSafeInteger(id) || id < 1 || id > 2147483647))

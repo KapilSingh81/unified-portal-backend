@@ -5,19 +5,70 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT id, user_name, first_name, last_name, status, parentId, company_id, role_id FROM dbo.user_master WHERE is_deleted=0;"
+        "query": "-- For a direct-child filter set @parent_id. A non-admin actor is additionally limited to descendants.\n;WITH children AS (SELECT id FROM dbo.user_master WHERE parentId=@actor_id AND id<>@actor_id UNION ALL SELECT u.id FROM dbo.user_master u JOIN children c ON u.parentId=c.id WHERE u.id<>c.id)\nSELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.is_deleted=0 AND (@company_id IS NULL OR u.company_id=@company_id) AND (@role_id IS NULL OR u.role_id=@role_id) AND (@parent_id IS NULL OR u.parentId=@parent_id) AND (@is_admin=1 OR u.id IN (SELECT id FROM children)) ORDER BY u.first_name,u.user_name;",
+        "apiKey": "userList",
+        "endpoint": "user/list",
+        "kind": "check"
       },
       {
         "title": "Create User",
-        "query": "--Session: @actor_id. Server: @password_hash from bcrypt, @id generated as UUID.\nINSERT INTO dbo.user_master (id, company_id, role_id, user_name, password, status, first_name, last_name, email, contact, parentId, is_subchild_create)\nVALUES (@id, @company_id, @role_id, @user_name, @password_hash, @status, @first_name, @last_name, LOWER(@email), @contact, @actor_id, @is_subchild_create);"
+        "query": "--Session: @actor_id. Server: @password_hash from bcrypt, @id generated as UUID.\nINSERT INTO dbo.user_master (id, company_id, role_id, user_name, password, status, first_name, last_name, email, contact, parentId, is_subchild_create)\nVALUES (@id, @company_id, @role_id, @user_name, @password_hash, @status, @first_name, @last_name, LOWER(@email), @contact, @actor_id, @is_subchild_create);",
+        "apiKey": "createUser",
+        "endpoint": "user/create",
+        "note": "Check creator rights and allowed role first. The API saves user and profile together, then logs the action and calls CentralAuth provisionEmployee.",
+        "kind": "write"
       },
       {
         "title": "Update User",
-        "query": "-- Bind submitted fields only. This example shows a full update.\nUPDATE dbo.user_master SET role_id=@role_id, user_name=@user_name, password=@password_hash, status=@status, first_name=@first_name, last_name=@last_name, email=LOWER(@email), contact=@contact, is_subchild_create=@is_subchild_create WHERE id=@id AND is_deleted=0;"
+        "query": "-- Bind submitted fields only. This example shows a full update.\nUPDATE dbo.user_master SET role_id=@role_id, user_name=@user_name, password=@password_hash, status=@status, first_name=@first_name, last_name=@last_name, email=LOWER(@email), contact=@contact, is_subchild_create=@is_subchild_create WHERE id=@id AND is_deleted=0;",
+        "apiKey": "updateUser",
+        "endpoint": "user/update/{id}",
+        "note": "Check role assignment and type-specific profile validation. Profile fields are saved separately from user_master.",
+        "kind": "write"
       },
       {
         "title": "Delete User",
-        "query": "--Read @parent_id from the target row. Execute both updates in one transaction.\nUPDATE dbo.user_master SET parentId=@parent_id WHERE parentId=@id AND is_deleted=0;\nUPDATE dbo.user_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;\n-- Create, Update and Delete also invoke audit logging and applicable integration logic."
+        "query": "--Read @parent_id from the target row. Execute both updates in one transaction.\nUPDATE dbo.user_master SET parentId=@parent_id WHERE parentId=@id AND is_deleted=0;\nDELETE FROM dbo.parent_user_mapping WHERE parent_user_id=@id OR child_user_id=@id;\nDELETE FROM dbo.user_permission_mapping WHERE user_id=@id;\nUPDATE dbo.user_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;\n-- Create, Update and Delete also invoke audit logging and applicable integration logic.",
+        "apiKey": "deleteUser",
+        "endpoint": "user/delete/{id}",
+        "kind": "write"
+      },
+      {
+        "title": "Open user / role and profile",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.id=@selected_user_id AND u.is_deleted=0;\nSELECT profile_id,user_id,company_id,org_name,pk_state_id,pk_city_id,updated_by,updated_on FROM dbo.user_profile WHERE user_id=@selected_user_id AND company_id=@company_id;",
+        "apiKey": "userById",
+        "endpoint": "user/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Assignable role dropdown",
+        "query": "SELECT id,name,rolename,company_id FROM dbo.role_master WHERE company_id=@company_id AND status=1 AND is_deleted=0;",
+        "note": "utils/userType.js filters candidates. Admin → Manufacturer. Manufacturer → Staff, Dealer, Reseller, Customer or Installer. Dealer and Reseller → Customer. Custom role codes follow Staff.",
+        "apiKey": "assignableRoles",
+        "endpoint": "user/assignable-roles",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check profile and audit",
+        "query": "SELECT profile_id,user_id,company_id,org_name,pk_state_id,pk_city_id,updated_by,updated_on FROM dbo.user_profile WHERE user_id=@selected_user_id AND company_id=@company_id;\nSELECT TOP 20 user_id,action_type,record_id FROM dbo.all_log WHERE table_name=N'user_master' AND record_id=@selected_user_id;",
+        "apiKey": "createUser",
+        "endpoint": "user/create",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check profile and audit",
+        "query": "SELECT profile_id,user_id,company_id,org_name,pk_state_id,pk_city_id,updated_by,updated_on FROM dbo.user_profile WHERE user_id=@selected_user_id AND company_id=@company_id;\nSELECT TOP 20 user_id,action_type,record_id FROM dbo.all_log WHERE table_name=N'user_master' AND record_id=@selected_user_id;",
+        "apiKey": "updateUser",
+        "endpoint": "user/update/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Direct manufacturers / check creator hierarchy",
+        "apiKey": "userList",
+        "endpoint": "user/list",
+        "kind": "check",
+        "note": "Diagnostic filter for direct manufacturers. The current Admin list does not enforce this filter.",
+        "query": "SELECT u.id,u.user_name,u.parentId,u.company_id,r.name,r.rolename FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.is_deleted=0 AND u.parentId=@actor_id AND UPPER(COALESCE(NULLIF(LTRIM(RTRIM(r.rolename)),''),r.name)) IN ('MANUFACTURER','MANUFACTURE');"
       }
     ]
   },
@@ -27,23 +78,38 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, status, display_order FROM dbo.menu_master WHERE is_deleted=0;"
+        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, status, display_order FROM dbo.menu_master WHERE is_deleted=0;",
+        "apiKey": "menuList",
+        "endpoint": "menu/list",
+        "kind": "check"
       },
       {
         "title": "Create Menu",
-        "query": "INSERT INTO dbo.menu_master (id, module_id, parent_menu_id, name, url, icon, status, display_order)\nVALUES (@id, @module_id, @parent_menu_id, @name, @url, @icon, @status, @display_order);"
+        "query": "INSERT INTO dbo.menu_master (id, module_id, parent_menu_id, name, url, icon, status, display_order)\nVALUES (@id, @module_id, @parent_menu_id, @name, @url, @icon, @status, @display_order);",
+        "apiKey": "createMenu",
+        "endpoint": "menu/create",
+        "kind": "write"
       },
       {
         "title": "Update Menu",
-        "query": "UPDATE dbo.menu_master SET name=@name, url=@url, icon=@icon, status=@status, parent_menu_id=@parent_menu_id, display_order=@display_order WHERE id=@id AND is_deleted=0;\n-- Bind an explicit NULL to clear Menu Order. An omitted field keeps its stored value."
+        "query": "UPDATE dbo.menu_master SET name=@name, url=@url, icon=@icon, status=@status, parent_menu_id=@parent_menu_id, display_order=@display_order WHERE id=@id AND is_deleted=0;\n-- Bind an explicit NULL to clear Menu Order. An omitted field keeps its stored value.",
+        "apiKey": "updateMenu",
+        "endpoint": "menu/update/{id}",
+        "kind": "write"
       },
       {
         "title": "Delete Menu",
-        "query": "UPDATE dbo.menu_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;"
+        "query": "UPDATE dbo.menu_master SET is_deleted=1 WHERE id=@id AND is_deleted=0;",
+        "apiKey": "deleteMenu",
+        "endpoint": "menu/delete/{id}",
+        "kind": "write"
       },
       {
         "title": "Reload Sidebar after Create or Update",
-        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, display_order FROM dbo.menu_master\nWHERE module_id=@module_id AND status=1 AND is_deleted=0\nORDER BY CASE WHEN display_order IS NULL THEN 1 ELSE 0 END, display_order, name, id;\n\n--API builds the parent-child tree and applies effective permissions. This query shows the ordering."
+        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, display_order FROM dbo.menu_master\nWHERE module_id=@module_id AND status=1 AND is_deleted=0\nORDER BY CASE WHEN display_order IS NULL THEN 1 ELSE 0 END, display_order, name, id;\n\n--API builds the parent-child tree and applies effective permissions. This query shows the ordering.",
+        "apiKey": "myMenus",
+        "endpoint": "menu/my-menus",
+        "kind": "check"
       }
     ]
   },
@@ -53,19 +119,55 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.portal_device_master WHERE company_id=@company_id AND is_deleted=0;"
+        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,d.created_date FROM dbo.portal_device_master d WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "apiKey": "getDeviceList",
+        "endpoint": "Device/GetDeviceList",
+        "kind": "check"
       },
       {
-        "title": "Single Save / Bulk Proceed",
-        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);"
+        "title": "Single device / save",
+        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
+        "apiKey": "addStockDevice",
+        "endpoint": "Device/AddStockDevice",
+        "kind": "write"
       },
       {
         "title": "Edit Device",
-        "query": "UPDATE dbo.portal_device_master SET uid=@uid, imei=@imei, iccid=@iccid, fk_device_type_id=@fk_device_type_id, fk_device_make_id=@fk_device_make_id, fk_device_model_id=@fk_device_model_id, fk_sim_type_id=@fk_sim_type_id, fk_backend_id=@fk_backend_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.sim_master SET iccid=@iccid, fk_integrator_code=@fk_sim_type_id, fk_backend_id=@fk_backend_id, last_updated_date=@now WHERE fk_product_id=@device_id AND iccid=@old_iccid;"
+        "query": "UPDATE dbo.portal_device_master SET uid=@uid, imei=@imei, iccid=@iccid, fk_device_type_id=@fk_device_type_id, fk_device_make_id=@fk_device_make_id, fk_device_model_id=@fk_device_model_id, fk_sim_type_id=@fk_sim_type_id, fk_backend_id=@fk_backend_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.sim_master SET iccid=@iccid, fk_integrator_code=@fk_sim_type_id, fk_backend_id=@fk_backend_id, last_updated_date=@now WHERE fk_product_id=@device_id AND iccid=@old_iccid;",
+        "apiKey": "updateStockDevice",
+        "endpoint": "Device/UpdateStockDevice",
+        "kind": "write"
       },
       {
         "title": "Delete Device",
-        "query": "UPDATE dbo.portal_device_master SET is_deleted=1, is_active=0, deleted_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND is_active=1;\n-- Edit/Delete API also checks ownership, fitment linkage and concurrent updates."
+        "query": "UPDATE dbo.portal_device_master SET is_deleted=1, is_active=0, deleted_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND is_active=1;\n-- Edit/Delete API also checks ownership, fitment linkage and concurrent updates.",
+        "apiKey": "deleteStockDevice",
+        "endpoint": "Device/DeleteStockDevice",
+        "kind": "write"
+      },
+      {
+        "title": "Export device list",
+        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,d.created_date FROM dbo.portal_device_master d WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "note": "Export uses the grid filters without page limits.",
+        "apiKey": "exportDeviceList",
+        "endpoint": "Device/ExportDeviceList",
+        "kind": "check"
+      },
+      {
+        "title": "Verify upload / duplicate checks",
+        "query": "SELECT device_id,uid,imei,iccid FROM dbo.portal_device_master WHERE uid=@uid OR imei=@imei OR iccid=@iccid;",
+        "note": "Check each spreadsheet row before proceeding. Validation also checks field formats and duplicates within the file.",
+        "apiKey": "verifyUploadDeviceData",
+        "endpoint": "Device/VerifyUploadDeviceData",
+        "kind": "check"
+      },
+      {
+        "title": "Bulk upload / proceed",
+        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
+        "note": "Repeat for each validated device. File parsing and external SIM calls happen outside this template.",
+        "apiKey": "uploadDeviceData",
+        "endpoint": "Device/UploadDeviceData",
+        "kind": "write"
       }
     ]
   },
@@ -75,15 +177,38 @@
     "events": [
       {
         "title": "Load All / Assigned / Available",
-        "query": "SELECT device_id, uid, imei, iccid, user_id, assigned_by_user_id,\n       CASE WHEN assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage\nFROM dbo.portal_device_master\nWHERE company_id=@company_id AND is_deleted=0\n  AND (@tab='All' OR (@tab='Assigned' AND assigned_by_user_id IS NOT NULL)\n       OR (@tab='Available' AND assigned_by_user_id IS NULL));\n-- Listing excerpt. The API adds user scope, search, pagination and joins."
+        "query": "SELECT * FROM (SELECT d.device_id,d.imei,d.uid,d.user_id,d.assigned_by_user_id,CASE WHEN d.assigned_by_user_id IS NULL OR d.user_id=COALESCE(@selected_user_id,@login_user_id) THEN 'Available' ELSE 'Assigned' END AS inventory_status FROM dbo.portal_device_master d WHERE d.is_deleted=0 AND d.is_active=1 AND d.company_id=@company_id AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id OR d.assigned_by_user_id=@selected_user_id)) x WHERE @tab='All' OR x.inventory_status=@tab;",
+        "apiKey": "inventoryDashboard",
+        "endpoint": "Inventory/InventoryDashboard",
+        "kind": "check"
       },
       {
         "title": "Transfer to Child User",
-        "query": "UPDATE dbo.portal_device_master SET assigned_by_user_id=user_id, user_id=@child_user_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND user_id=@previous_owner_id AND assigned_by_user_id IS NULL AND is_active=1 AND is_deleted=0;\n-- Backend also calls its customer-device linking helper in the same transaction."
+        "query": "UPDATE dbo.portal_device_master SET assigned_by_user_id=user_id, user_id=@child_user_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND user_id=@previous_owner_id AND assigned_by_user_id IS NULL AND is_active=1 AND is_deleted=0;\n-- Backend also calls its customer-device linking helper in the same transaction.",
+        "apiKey": "transferAvailableInventory",
+        "endpoint": "Inventory/TransferAvailableInventory",
+        "kind": "write"
       },
       {
         "title": "Delink",
-        "query": "UPDATE dbo.portal_device_master SET user_id=assigned_by_user_id, assigned_by_user_id=NULL, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND company_id=@company_id AND user_id=@child_user_id AND assigned_by_user_id=@previous_owner_id AND is_active=1 AND is_deleted=0;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND fk_assigned_by_user_id=@previous_owner_id AND fk_assigned_to_user_id=@child_user_id AND is_active=1;"
+        "query": "UPDATE dbo.portal_device_master SET user_id=assigned_by_user_id, assigned_by_user_id=NULL, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND company_id=@company_id AND user_id=@child_user_id AND assigned_by_user_id=@previous_owner_id AND is_active=1 AND is_deleted=0;\nUPDATE dbo.cust_device_master SET is_active=0, deleted_by=@actor_id, deleted_date=@now WHERE fk_device_id=@device_id AND fk_assigned_by_user_id=@previous_owner_id AND fk_assigned_to_user_id=@child_user_id AND is_active=1;",
+        "apiKey": "delinkAssignedInventory",
+        "endpoint": "Inventory/DelinkAssignedInventory",
+        "kind": "write"
+      },
+      {
+        "title": "Export inventory",
+        "query": "SELECT * FROM (SELECT d.device_id,d.imei,d.uid,d.user_id,d.assigned_by_user_id,CASE WHEN d.assigned_by_user_id IS NULL OR d.user_id=COALESCE(@selected_user_id,@login_user_id) THEN 'Available' ELSE 'Assigned' END AS inventory_status FROM dbo.portal_device_master d WHERE d.is_deleted=0 AND d.is_active=1 AND d.company_id=@company_id AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id OR d.assigned_by_user_id=@selected_user_id)) x WHERE @tab='All' OR x.inventory_status=@tab;",
+        "apiKey": "exportInventory",
+        "endpoint": "Inventory/ExportInventory",
+        "kind": "check"
+      },
+      {
+        "title": "Transfer / child dropdown",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.parentId=@actor_id AND u.company_id=@company_id AND u.is_deleted=0 AND u.status=1;",
+        "apiKey": "inventoryTransferChildren",
+        "endpoint": "Inventory/TransferChildren",
+        "kind": "check"
       }
     ]
   },
@@ -93,19 +218,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.Backend_Master WHERE IsDeleted=0;"
+        "query": "SELECT * FROM dbo.Backend_Master WHERE IsDeleted=0;",
+        "apiKey": "backendList",
+        "endpoint": "Backend/BackendList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.Backend_Master (BackendName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@BackendName, @actor_id, @now, 0);"
+        "query": "INSERT INTO dbo.Backend_Master (BackendName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@BackendName, @actor_id, @now, 0);",
+        "apiKey": "addBackend",
+        "endpoint": "Backend/AddBackend",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.Backend_Master SET BackendName=@BackendName, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;"
+        "query": "UPDATE dbo.Backend_Master SET BackendName=@BackendName, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;",
+        "apiKey": "updateBackend",
+        "endpoint": "Backend/UpdateBackend",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.Backend_Master SET IsDeleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;"
+        "query": "UPDATE dbo.Backend_Master SET IsDeleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE BackendId=@id;",
+        "apiKey": "deleteBackend",
+        "endpoint": "Backend/DeleteBackendData",
+        "kind": "write"
       }
     ]
   },
@@ -115,19 +252,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.store_device_category WHERE IsDeleted=0;"
+        "query": "SELECT * FROM dbo.store_device_category WHERE IsDeleted=0;",
+        "apiKey": "deviceCategoryList",
+        "endpoint": "DeviceCategory/GetDeviceCategoryList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.store_device_category (device_category_name, created_date, IsDeleted)\nVALUES (@product_type_name, @now, 0);"
+        "query": "INSERT INTO dbo.store_device_category (device_category_name, created_date, IsDeleted)\nVALUES (@product_type_name, @now, 0);",
+        "apiKey": "addDeviceCategory",
+        "endpoint": "DeviceCategory/AddDeviceCategoryData",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.store_device_category SET device_category_name=@product_type_name, updated_date=@now WHERE pk_device_category_id=@id;"
+        "query": "UPDATE dbo.store_device_category SET device_category_name=@product_type_name, updated_date=@now WHERE pk_device_category_id=@id;",
+        "apiKey": "updateDeviceCategory",
+        "endpoint": "DeviceCategory/UpdateDeviceCategoryData",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.store_device_category SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_category_id=@id;"
+        "query": "UPDATE dbo.store_device_category SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_category_id=@id;",
+        "apiKey": "deleteDeviceCategory",
+        "endpoint": "DeviceCategory/DeleteDeviceCategoryData",
+        "kind": "write"
       }
     ]
   },
@@ -137,19 +286,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.store_device_subcategory WHERE IsDeleted=0 AND (@product_type_id IS NULL OR fk_device_category_id=@product_type_id);"
+        "query": "SELECT * FROM dbo.store_device_subcategory WHERE IsDeleted=0 AND (@product_type_id IS NULL OR fk_device_category_id=@product_type_id);",
+        "apiKey": "deviceSubCategoryList",
+        "endpoint": "DeviceSubCategory/GetDeviceSubCategoryList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.store_device_subcategory (fk_device_category_id, device_subcategory_name, isState, isPlan, fk_gst_id, device_price, created_date, IsDeleted)\nVALUES (@product_type_id, @product_name, @state, @plan, @hsn_id, @rate, @now, 0);"
+        "query": "INSERT INTO dbo.store_device_subcategory (fk_device_category_id, device_subcategory_name, isState, isPlan, fk_gst_id, device_price, created_date, IsDeleted)\nVALUES (@product_type_id, @product_name, @state, @plan, @hsn_id, @rate, @now, 0);",
+        "apiKey": "addDeviceSubCategory",
+        "endpoint": "DeviceSubCategory/AddDeviceSubCategoryData",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.store_device_subcategory SET device_subcategory_name=@product_name, isState=@state, isPlan=@plan, fk_gst_id=@hsn_id, device_price=@rate, updated_date=@now WHERE pk_device_subcategory_id=@id;"
+        "query": "UPDATE dbo.store_device_subcategory SET device_subcategory_name=@product_name, isState=@state, isPlan=@plan, fk_gst_id=@hsn_id, device_price=@rate, updated_date=@now WHERE pk_device_subcategory_id=@id;",
+        "apiKey": "updateDeviceSubCategory",
+        "endpoint": "DeviceSubCategory/UpdateDeviceSubCategoryData",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.store_device_subcategory SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_subcategory_id=@id;"
+        "query": "UPDATE dbo.store_device_subcategory SET IsDeleted=1, deleted_date=@now, updated_date=@now WHERE pk_device_subcategory_id=@id;",
+        "apiKey": "deleteDeviceSubCategory",
+        "endpoint": "DeviceSubCategory/DeleteDeviceSubCategoryData",
+        "kind": "write"
       }
     ]
   },
@@ -159,19 +320,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.master_device_make WHERE is_deleted=0;"
+        "query": "SELECT * FROM dbo.master_device_make WHERE is_deleted=0;",
+        "apiKey": "deviceMakeList",
+        "endpoint": "DeviceMakeMaster/getDeviceMakeMasterList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.master_device_make (device_make_name, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@make_name, @actor_id, @actor_id, @now, @now, 0);"
+        "query": "INSERT INTO dbo.master_device_make (device_make_name, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@make_name, @actor_id, @actor_id, @now, @now, 0);",
+        "apiKey": "addDeviceMake",
+        "endpoint": "DeviceMakeMaster/AddDeviceMakeMaster",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.master_device_make SET device_make_name=@make_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;"
+        "query": "UPDATE dbo.master_device_make SET device_make_name=@make_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;",
+        "apiKey": "updateDeviceMake",
+        "endpoint": "DeviceMakeMaster/UpdateDeviceMakeMaster",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.master_device_make SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;"
+        "query": "UPDATE dbo.master_device_make SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_make_id=@id;",
+        "apiKey": "deleteDeviceMake",
+        "endpoint": "DeviceMakeMaster/DeleteDeviceMakeMaster",
+        "kind": "write"
       }
     ]
   },
@@ -181,19 +354,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT m.*, k.device_make_name FROM dbo.master_device_make_model m LEFT JOIN dbo.master_device_make k ON k.pk_device_make_id=m.fk_device_make_id WHERE m.is_deleted=0;"
+        "query": "SELECT m.*, k.device_make_name FROM dbo.master_device_make_model m LEFT JOIN dbo.master_device_make k ON k.pk_device_make_id=m.fk_device_make_id WHERE m.is_deleted=0;",
+        "apiKey": "deviceMakeModelList",
+        "endpoint": "DeviceMakeModel/GetDeviceMakeModelMasterList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.master_device_make_model (device_model_name, fk_device_make_id, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@model_name, @make_id, @actor_id, @actor_id, @now, @now, 0);"
+        "query": "INSERT INTO dbo.master_device_make_model (device_model_name, fk_device_make_id, CreatedBy, UpdatedBy, CreatedDate, UpdatedDate, is_deleted)\nVALUES (@model_name, @make_id, @actor_id, @actor_id, @now, @now, 0);",
+        "apiKey": "addDeviceMakeModel",
+        "endpoint": "DeviceMakeModel/AddDeviceMakeModelMaster",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.master_device_make_model SET device_model_name=@model_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;"
+        "query": "UPDATE dbo.master_device_make_model SET device_model_name=@model_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;",
+        "apiKey": "updateDeviceMakeModel",
+        "endpoint": "DeviceMakeModel/UpdateDeviceMakeModelMaster",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.master_device_make_model SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;"
+        "query": "UPDATE dbo.master_device_make_model SET is_deleted=1, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;",
+        "apiKey": "deleteDeviceMakeModel",
+        "endpoint": "DeviceMakeModel/DeleteDeviceMakeModelMaster",
+        "kind": "write"
       }
     ]
   },
@@ -203,19 +388,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT pk_sim_profile_id, sim_profile_name, first_sim_profile, second_sim_profile FROM dbo.master_sim_profile WHERE Deleted=0;"
+        "query": "SELECT pk_sim_profile_id, sim_profile_name, first_sim_profile, second_sim_profile FROM dbo.master_sim_profile WHERE Deleted=0;",
+        "apiKey": "simProfileList",
+        "endpoint": "MasterSimProfile/GetAllSimProfileService",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.master_sim_profile (sim_profile_name, first_sim_profile, second_sim_profile, third_sim_profile, CreatedBy, CreatedDate, Deleted)\nVALUES (@profile_name, @first_sim, @second_sim, NULL, @actor_id, @now, 0);"
+        "query": "INSERT INTO dbo.master_sim_profile (sim_profile_name, first_sim_profile, second_sim_profile, third_sim_profile, CreatedBy, CreatedDate, Deleted)\nVALUES (@profile_name, @first_sim, @second_sim, NULL, @actor_id, @now, 0);",
+        "apiKey": "createSimProfile",
+        "endpoint": "MasterSimProfile/CreateSimProfileMaster",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.master_sim_profile SET sim_profile_name=@profile_name, first_sim_profile=@first_sim, second_sim_profile=@second_sim, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_sim_profile_id=@id;"
+        "query": "UPDATE dbo.master_sim_profile SET sim_profile_name=@profile_name, first_sim_profile=@first_sim, second_sim_profile=@second_sim, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_sim_profile_id=@id;",
+        "apiKey": "updateSimProfile",
+        "endpoint": "MasterSimProfile/UpdateSimProfileMaster",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.master_sim_profile SET Deleted=1, DeletedDate=@now, DeletedBy=@actor_id WHERE pk_sim_profile_id=@id;"
+        "query": "UPDATE dbo.master_sim_profile SET Deleted=1, DeletedDate=@now, DeletedBy=@actor_id WHERE pk_sim_profile_id=@id;",
+        "apiKey": "deleteSimProfile",
+        "endpoint": "MasterSimProfile/DeleteSimProfileMaster",
+        "kind": "write"
       }
     ]
   },
@@ -225,27 +422,60 @@
     "events": [
       {
         "title": "Load Grid (Search & Pagination)",
-        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (25, 50 or 100).\n-- @customer_id is the selected customer. Legacy drivers fall back to CreatedBy.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern);\n\nSELECT pk_driver_id, driver_name, employee_code, mobile, license_number,\n       license_expiry_date, city, is_active, CreatedDate, UpdatedDate\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern)\nORDER BY pk_driver_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (25, 50 or 100).\n-- @customer_id is the selected customer. Legacy drivers fall back to CreatedBy.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern);\n\nSELECT pk_driver_id, driver_name, employee_code, mobile, license_number,\n       license_expiry_date, city, is_active, CreatedDate, UpdatedDate\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id))\n  AND (driver_name LIKE @pattern OR employee_code LIKE @pattern OR mobile LIKE @pattern\n       OR license_number LIKE @pattern OR city LIKE @pattern)\nORDER BY pk_driver_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "driverList",
+        "endpoint": "DriverMaster/getDriverMasterList",
+        "kind": "check"
       },
       {
         "title": "Load Driver for Edit",
-        "query": "SELECT pk_driver_id, employee_code, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+        "query": "SELECT pk_driver_id, employee_code, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active\nFROM dbo.Driver_Master\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;",
+        "apiKey": "driverDetail",
+        "endpoint": "DriverMaster/getDriverMaster",
+        "kind": "check"
       },
       {
         "title": "Create Driver",
-        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nINSERT INTO dbo.Driver_Master (\n  company_id, user_id, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @driver_name, @mobile, @alternate_mobile, @email,\n  @date_of_birth, @blood_group, @address, @city,\n  @state, @pincode, @license_number, @license_class,\n  @issuing_authority, @license_issue_date, @license_expiry_date,\n  @joining_date, @emergency_contact, @emergency_relationship, @emergency_mobile, @remarks,\n  @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nDECLARE @new_id INT = SCOPE_IDENTITY();\nUPDATE dbo.Driver_Master SET employee_code = CONCAT('EMP-', @new_id)\nWHERE pk_driver_id = @new_id AND company_id = @company_id;\nCOMMIT TRANSACTION;"
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nINSERT INTO dbo.Driver_Master (\n  company_id, user_id, driver_name, mobile, alternate_mobile, email,\n  date_of_birth, blood_group, address, city,\n  state, pincode, license_number, license_class,\n  issuing_authority, license_issue_date, license_expiry_date,\n  joining_date, emergency_contact, emergency_relationship, emergency_mobile, remarks,\n  is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @driver_name, @mobile, @alternate_mobile, @email,\n  @date_of_birth, @blood_group, @address, @city,\n  @state, @pincode, @license_number, @license_class,\n  @issuing_authority, @license_issue_date, @license_expiry_date,\n  @joining_date, @emergency_contact, @emergency_relationship, @emergency_mobile, @remarks,\n  @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nDECLARE @new_id INT = SCOPE_IDENTITY();\nUPDATE dbo.Driver_Master SET employee_code = CONCAT('EMP-', @new_id)\nWHERE pk_driver_id = @new_id AND company_id = @company_id;\nCOMMIT TRANSACTION;",
+        "apiKey": "addDriver",
+        "endpoint": "DriverMaster/AddDriverMaster",
+        "kind": "write"
       },
       {
         "title": "Update Driver",
-        "query": "-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nUPDATE dbo.Driver_Master\nSET driver_name = @driver_name,\n    mobile = @mobile,\n    alternate_mobile = @alternate_mobile,\n    email = @email,\n    date_of_birth = @date_of_birth,\n    blood_group = @blood_group,\n    address = @address,\n    city = @city,\n    state = @state,\n    pincode = @pincode,\n    license_number = @license_number,\n    license_class = @license_class,\n    issuing_authority = @issuing_authority,\n    license_issue_date = @license_issue_date,\n    license_expiry_date = @license_expiry_date,\n    joining_date = @joining_date,\n    emergency_contact = @emergency_contact,\n    emergency_relationship = @emergency_relationship,\n    emergency_mobile = @emergency_mobile,\n    remarks = @remarks,\n    is_active = @is_active,\n    UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+        "query": "-- @actor_id is the authenticated user. Use validated form values and normalized licence number.\nUPDATE dbo.Driver_Master\nSET driver_name = @driver_name,\n    mobile = @mobile,\n    alternate_mobile = @alternate_mobile,\n    email = @email,\n    date_of_birth = @date_of_birth,\n    blood_group = @blood_group,\n    address = @address,\n    city = @city,\n    state = @state,\n    pincode = @pincode,\n    license_number = @license_number,\n    license_class = @license_class,\n    issuing_authority = @issuing_authority,\n    license_issue_date = @license_issue_date,\n    license_expiry_date = @license_expiry_date,\n    joining_date = @joining_date,\n    emergency_contact = @emergency_contact,\n    emergency_relationship = @emergency_relationship,\n    emergency_mobile = @emergency_mobile,\n    remarks = @remarks,\n    is_active = @is_active,\n    UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;",
+        "apiKey": "updateDriver",
+        "endpoint": "DriverMaster/UpdateDriverMaster",
+        "kind": "write"
       },
       {
         "title": "Delete Driver (Soft Delete)",
-        "query": "-- @actor_id is the authenticated user.\nUPDATE dbo.Driver_Master\nSET is_deleted = 1, is_active = 0,\n    DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;"
+        "query": "-- @actor_id is the authenticated user.\nUPDATE dbo.Driver_Master\nSET is_deleted = 1, is_active = 0,\n    DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND is_deleted = 0\n  AND (user_id = @customer_id OR (user_id IS NULL AND CreatedBy = @customer_id)) AND pk_driver_id = @pk_driver_id;",
+        "apiKey": "deleteDriver",
+        "endpoint": "DriverMaster/DeleteDriverMaster",
+        "kind": "write"
       },
       {
         "title": "Fetch from Licence (Payment & Retry)",
-        "query": "-- Check an existing paid lookup before placing a Razorpay order.\nSELECT TOP (1) id, status, api_attempts, used_at, amount, currency\nFROM dbo.driver_dl_lookup\nWHERE company_id = @company_id AND user_id = @actor_id AND customer_id = @customer_id\n  AND dl_number = @dl_number AND dob = @dob\n  AND (status IN ('PAID','FETCHING') OR (status = 'USED' AND used_at >= DATEADD(hour,-24,SYSDATETIMEOFFSET())))\nORDER BY created_at DESC;\n-- Payment verification and the IDSPAY POST run on the server. No driver is created until Submit."
+        "query": "-- Check an existing paid lookup before placing a Razorpay order.\nSELECT TOP (1) id, status, api_attempts, used_at, amount, currency\nFROM dbo.driver_dl_lookup\nWHERE company_id = @company_id AND user_id = @actor_id AND customer_id = @customer_id\n  AND dl_number = @dl_number AND dob = @dob\n  AND (status IN ('PAID','FETCHING') OR (status = 'USED' AND used_at >= DATEADD(hour,-24,SYSDATETIMEOFFSET())))\nORDER BY created_at DESC;\n-- Payment verification and the IDSPAY POST run on the server. No driver is created until Submit.",
+        "apiKey": "dlVerifyAndFetch",
+        "endpoint": "DriverMaster/dl/verify-fetch",
+        "kind": "check"
+      },
+      {
+        "title": "Licence lookup configuration",
+        "query": "-- Read the configured lookup fee from the driver DL API. No payment is initiated.",
+        "apiKey": "dlConfig",
+        "endpoint": "DriverMaster/dl/config",
+        "kind": "note"
+      },
+      {
+        "title": "Create licence lookup order",
+        "query": "SELECT TOP 1 id,status,amount,currency,api_attempts,used_at FROM dbo.driver_dl_lookup WHERE company_id=@company_id AND user_id=@actor_id AND customer_id=@customer_id AND dl_number=@dl_number ORDER BY id DESC;",
+        "note": "Check reusable paid lookup before Razorpay order creation.",
+        "apiKey": "dlCreateOrder",
+        "endpoint": "DriverMaster/dl/create-order",
+        "kind": "check"
       }
     ]
   },
@@ -255,19 +485,31 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.Master_GST WHERE IsDeleted=0;"
+        "query": "SELECT * FROM dbo.Master_GST WHERE IsDeleted=0;",
+        "apiKey": "gstList",
+        "endpoint": "GST/GetGSTList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.Master_GST (GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE)\nVALUES (@gst_name, @hsn_code, @cgst, @sgst, @igst, @effective_date);"
+        "query": "INSERT INTO dbo.Master_GST (GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE)\nVALUES (@gst_name, @hsn_code, @cgst, @sgst, @igst, @effective_date);",
+        "apiKey": "createGst",
+        "endpoint": "GST/CreateGST",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.Master_GST SET GST_NAME=@gst_name, HSN_CODE=@hsn_code, CGST=@cgst, SGST=@sgst, IGST=@igst, EFF_DATE=@effective_date WHERE Pk_gst_id=@id;"
+        "query": "UPDATE dbo.Master_GST SET GST_NAME=@gst_name, HSN_CODE=@hsn_code, CGST=@cgst, SGST=@sgst, IGST=@igst, EFF_DATE=@effective_date WHERE Pk_gst_id=@id;",
+        "apiKey": "updateGst",
+        "endpoint": "GST/UpdateGST",
+        "kind": "write"
       },
       {
         "title": "Delete",
-        "query": "UPDATE dbo.Master_GST SET IsDeleted=1, deleted_date=@now WHERE Pk_gst_id=@id;"
+        "query": "UPDATE dbo.Master_GST SET IsDeleted=1, deleted_date=@now WHERE Pk_gst_id=@id;",
+        "apiKey": "deleteGst",
+        "endpoint": "GST/DeleteGST",
+        "kind": "write"
       }
     ]
   },
@@ -277,19 +519,24 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.State_Master WHERE IsDeleted=0;"
+        "query": "SELECT * FROM dbo.State_Master WHERE IsDeleted=0;",
+        "apiKey": "stateList",
+        "endpoint": "State/StateList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.State_Master (StateName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@state_name, @created_by, @now, 0);"
+        "query": "INSERT INTO dbo.State_Master (StateName, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@state_name, @created_by, @now, 0);",
+        "apiKey": "addState",
+        "endpoint": "State/AddState",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.State_Master SET StateName=@state_name, UpdatedBy=@updated_by, UpdatedDate=@now WHERE StateId=@id;"
-      },
-      {
-        "title": "Delete",
-        "query": "-- The reviewed form service exposes Create and Update."
+        "query": "UPDATE dbo.State_Master SET StateName=@state_name, UpdatedBy=@updated_by, UpdatedDate=@now WHERE StateId=@id;",
+        "apiKey": "updateState",
+        "endpoint": "State/UpdateState",
+        "kind": "write"
       }
     ]
   },
@@ -299,19 +546,24 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.RTO_Master WHERE IsDeleted=0;"
+        "query": "SELECT * FROM dbo.RTO_Master WHERE IsDeleted=0;",
+        "apiKey": "rtoList",
+        "endpoint": "RTO/RTOList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.RTO_Master (RTOCode, RTOName, pk_StateId, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@rto_code, @rto_name, @state_id, @created_by, @now, 0);"
+        "query": "INSERT INTO dbo.RTO_Master (RTOCode, RTOName, pk_StateId, CreatedBy, CreatedDate, IsDeleted)\nVALUES (@rto_code, @rto_name, @state_id, @created_by, @now, 0);",
+        "apiKey": "addRto",
+        "endpoint": "RTO/AddRTO",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.RTO_Master SET RTOCode=@rto_code, RTOName=@rto_name, pk_StateId=@state_id, UpdatedBy=@updated_by, UpdatedDate=@now WHERE RTOId=@id;"
-      },
-      {
-        "title": "Delete",
-        "query": "-- The reviewed form service exposes Create and Update."
+        "query": "UPDATE dbo.RTO_Master SET RTOCode=@rto_code, RTOName=@rto_name, pk_StateId=@state_id, UpdatedBy=@updated_by, UpdatedDate=@now WHERE RTOId=@id;",
+        "apiKey": "updateRto",
+        "endpoint": "RTO/UpdateRTO",
+        "kind": "write"
       }
     ]
   },
@@ -321,19 +573,24 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.district_master WHERE status_id=1;"
+        "query": "SELECT * FROM dbo.district_master WHERE status_id=1;",
+        "apiKey": "cityList",
+        "endpoint": "State/CityList",
+        "kind": "check"
       },
       {
         "title": "Create",
-        "query": "INSERT INTO dbo.district_master (pk_state_id, district_name, status_id)\nVALUES (@state_id, @city_name, 1);"
+        "query": "INSERT INTO dbo.district_master (pk_state_id, district_name, status_id)\nVALUES (@state_id, @city_name, 1);",
+        "apiKey": "addCity",
+        "endpoint": "City/AddCityData",
+        "kind": "write"
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.district_master SET pk_state_id=@state_id, district_name=@city_name, status_id=1 WHERE district_id=@id;"
-      },
-      {
-        "title": "Delete",
-        "query": "-- The reviewed form service exposes Create and Update."
+        "query": "UPDATE dbo.district_master SET pk_state_id=@state_id, district_name=@city_name, status_id=1 WHERE district_id=@id;",
+        "apiKey": "updateCity",
+        "endpoint": "City/UpdateCityData",
+        "kind": "write"
       }
     ]
   },
@@ -343,43 +600,100 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT ar.*, d.imei, d.iccid, s.fk_status FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id LEFT JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id WHERE ar.company_id=@company_id;"
+        "query": "SELECT ar.id,ar.user_id,d.imei,d.iccid,s.fk_status,v.next_recharge_date FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.is_deleted=0 AND ar.company_id=@company_id AND (@selected_user_id IS NULL OR ar.user_id=@selected_user_id OR d.user_id=@selected_user_id);",
+        "apiKey": "fitmentList",
+        "endpoint": "Fitment/List",
+        "kind": "check"
+      },
+      {
+        "title": "Certificate GPS and logo",
+        "query": "SELECT ar.id,d.device_id,d.imei,le.gps_status,le.latitude,le.longitude,le.location,le.gps_time_stamp FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id LEFT JOIN dbo.customer_device cd ON cd.device_imei=d.imei LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE ar.id=@fk_ar_id AND d.is_deleted=0 AND ar.company_id=@company_id;\nSELECT profile_image_path FROM dbo.user_profile WHERE user_id=@actor_id;",
+        "apiKey": "fitmentCertificateInfo",
+        "endpoint": "Fitment/GetCertificateInfo",
+        "kind": "check"
       },
       {
         "title": "IMEI Lookup / Registration Type dropdown",
-        "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;"
+        "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;",
+        "apiKey": "fitmentLookupDevice",
+        "endpoint": "Fitment/LookupDevice",
+        "kind": "check"
       },
       {
         "title": "Create Fitment",
-        "query": "-- One transaction. @device_id, @owner_id and @company_id come from the scoped device.\n-- @actor_id comes from session. @now and @invoice_no are server-generated.\n-- @rc_document and @aadhar_document are stored asset paths.\nINSERT INTO dbo.device_activation_request (company_id, user_id, fk_device_id, fk_state_id, fk_rto_id, fk_state_backend_map, permit_holder_name, permit_holder_mobile, permit_holder_address, permit_holder_aadhar, fk_registration_type, vehicle_no, vehicle_mfg_year, vehicle_chassis_no, vehicle_engine_no, vehicle_make, vehicle_model, rc_document, aadhar_document, fk_created_by, creation_time, last_update_on, fk_owner_id)\nVALUES (@company_id, @owner_id, @device_id, @state_id, @rto_id, @state_backend_map_id, @customer_name, @mobile, @address, @aadhaar, @registration_type_id, @vehicle_no, @registration_year, @chassis_no, @engine_no, @vehicle_make, @vehicle_model, @rc_document, @aadhar_document, @actor_id, @now, @now, @owner_id);\n-- Bind @ar_id to the generated device_activation_request.id.\nINSERT INTO dbo.device_activation_request_status (fk_ar_id, fk_status, comment, creation_time, last_update_time)\nVALUES (@ar_id, 0, 'Pending', @now, @now);\nINSERT INTO dbo.oem_fitment_certificate_details (fk_ar_id, invoice_no, invoice_date, calibration_date, recalibration, panic_count, Installation_date, type_tac_no, creation_time, last_update_time)\nVALUES (@ar_id, @invoice_no, @invoice_date, @calibration_date, @recalibration, @panic_count, @installation_date, @type_tac_no, @now, @now);\nINSERT INTO dbo.ar_certificate (fk_ar_id, backend_certificate, authority_certificate, creation_time, last_update_on)\nVALUES (@ar_id, NULL, NULL, @now, @now);"
+        "query": "-- One transaction. @device_id, @owner_id and @company_id come from the scoped device.\n-- @actor_id comes from session. @now and @invoice_no are server-generated.\n-- @rc_document and @aadhar_document are stored asset paths.\nINSERT INTO dbo.device_activation_request (company_id, user_id, fk_device_id, fk_state_id, fk_rto_id, fk_state_backend_map, permit_holder_name, permit_holder_mobile, permit_holder_address, permit_holder_aadhar, fk_registration_type, vehicle_no, vehicle_mfg_year, vehicle_chassis_no, vehicle_engine_no, vehicle_make, vehicle_model, rc_document, aadhar_document, fk_created_by, creation_time, last_update_on, fk_owner_id)\nVALUES (@company_id, @owner_id, @device_id, @state_id, @rto_id, @state_backend_map_id, @customer_name, @mobile, @address, @aadhaar, @registration_type_id, @vehicle_no, @registration_year, @chassis_no, @engine_no, @vehicle_make, @vehicle_model, @rc_document, @aadhar_document, @actor_id, @now, @now, @owner_id);\n-- Bind @ar_id to the generated device_activation_request.id.\nINSERT INTO dbo.device_activation_request_status (fk_ar_id, fk_status, comment, creation_time, last_update_time)\nVALUES (@ar_id, 0, 'Pending', @now, @now);\nINSERT INTO dbo.oem_fitment_certificate_details (fk_ar_id, invoice_no, invoice_date, calibration_date, recalibration, panic_count, Installation_date, type_tac_no, creation_time, last_update_time)\nVALUES (@ar_id, @invoice_no, @invoice_date, @calibration_date, @recalibration, @panic_count, @installation_date, @type_tac_no, @now, @now);\nINSERT INTO dbo.ar_certificate (fk_ar_id, backend_certificate, authority_certificate, creation_time, last_update_on)\nVALUES (@ar_id, NULL, NULL, @now, @now);",
+        "apiKey": "fitmentSave",
+        "endpoint": "Fitment/Save",
+        "kind": "write"
       },
       {
         "title": "Edit Fitment",
-        "query": "UPDATE dbo.device_activation_request SET fk_state_id=@state_id, fk_rto_id=@rto_id, permit_holder_name=@customer_name, permit_holder_mobile=@mobile, permit_holder_address=@address, permit_holder_aadhar=@aadhaar, vehicle_no=@vehicle_no, vehicle_chassis_no=@chassis_no, vehicle_engine_no=@engine_no, vehicle_make=@vehicle_make, vehicle_model=@vehicle_model, rc_document=@rc_document, aadhar_document=@aadhar_document, last_update_on=@now WHERE id=@ar_id;\n-- Edit also updates the existing MIS row in the same transaction. Bind retained values for omitted fields."
+        "query": "UPDATE dbo.device_activation_request SET fk_state_id=@state_id, fk_rto_id=@rto_id, permit_holder_name=@customer_name, permit_holder_mobile=@mobile, permit_holder_address=@address, permit_holder_aadhar=@aadhaar, vehicle_no=@vehicle_no, vehicle_chassis_no=@chassis_no, vehicle_engine_no=@engine_no, vehicle_make=@vehicle_make, vehicle_model=@vehicle_model, rc_document=@rc_document, aadhar_document=@aadhar_document, last_update_on=@now WHERE id=@ar_id;\n-- Edit also updates the existing MIS row in the same transaction. Bind retained values for omitted fields.",
+        "apiKey": "fitmentUpdate",
+        "endpoint": "Fitment/Update",
+        "kind": "write"
       },
       {
         "title": "Edit Fitment / Save MIS Details",
-        "query": "UPDATE dbo.oem_fitment_certificate_details SET invoice_no=@invoice_no, invoice_date=@invoice_date, calibration_date=@calibration_date, recalibration=@recalibration, panic_count=@panic_count, Installation_date=@installation_date, type_tac_no=@type_tac_no, last_update_time=@now WHERE fk_ar_id=@ar_id;"
+        "query": "UPDATE dbo.oem_fitment_certificate_details SET invoice_no=@invoice_no, invoice_date=@invoice_date, calibration_date=@calibration_date, recalibration=@recalibration, panic_count=@panic_count, Installation_date=@installation_date, type_tac_no=@type_tac_no, last_update_time=@now WHERE fk_ar_id=@ar_id;",
+        "apiKey": "fitmentUpdateMis",
+        "endpoint": "Fitment/UpdateMis",
+        "kind": "write"
       },
       {
         "title": "Update Status",
-        "query": "UPDATE dbo.device_activation_request_status SET fk_status=@status_id, comment=@comment, last_update_time=@now WHERE fk_ar_id=@ar_id;"
+        "query": "UPDATE dbo.device_activation_request_status SET fk_status=@status_id, comment=@comment, last_update_time=@now WHERE fk_ar_id=@ar_id;",
+        "endpoint": "Fitment/UpdateStatus",
+        "kind": "write"
       },
       {
         "title": "Save SIM Details",
-        "query": "UPDATE dbo.sim_master SET first_imsi=@first_imsi, first_sim=@first_sim, second_imsi=@second_imsi, second_sim=@second_sim, activated_date=@activated_date, valid_till_date=@valid_till_date, last_updated_date=@now WHERE iccid=@device_iccid;"
+        "query": "UPDATE dbo.sim_master SET first_imsi=@first_imsi, first_sim=@first_sim, second_imsi=@second_imsi, second_sim=@second_sim, activated_date=@activated_date, valid_till_date=@valid_till_date, last_updated_date=@now WHERE iccid=@device_iccid;",
+        "apiKey": "fitmentUpdateSim",
+        "endpoint": "Fitment/UpdateSim",
+        "kind": "write"
       },
       {
         "title": "Upload Certificate",
-        "query": "UPDATE dbo.ar_certificate SET backend_certificate=@backend_certificate_path, authority_certificate=@authority_certificate_path, last_update_on=@now WHERE fk_ar_id=@ar_id;"
+        "query": "UPDATE dbo.ar_certificate SET backend_certificate=@backend_certificate_path, authority_certificate=@authority_certificate_path, last_update_on=@now WHERE fk_ar_id=@ar_id;",
+        "endpoint": "Fitment/UploadCertificate",
+        "kind": "write"
       },
       {
         "title": "MIS Download / Certificate Download",
-        "query": "SELECT * FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nSELECT backend_certificate, authority_certificate FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;"
+        "query": "SELECT * FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nSELECT backend_certificate, authority_certificate FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;",
+        "endpoint": "Client download / stored fitment files",
+        "kind": "check"
       },
       {
         "title": "Delete Fitment",
-        "query": "-- After API authorization, delete dependent rows first in one transaction.\nDELETE FROM dbo.device_activation_request_status WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.device_activation_request WHERE id=@ar_id;"
+        "query": "-- After API authorization, delete dependent rows first in one transaction.\nDELETE FROM dbo.device_activation_request_status WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.device_activation_request WHERE id=@ar_id;",
+        "apiKey": "fitmentDelete",
+        "endpoint": "Fitment/Delete",
+        "kind": "write"
+      },
+      {
+        "title": "Export fitments",
+        "query": "SELECT ar.id,ar.user_id,d.imei,d.iccid,s.fk_status,v.next_recharge_date FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.is_deleted=0 AND ar.company_id=@company_id AND (@selected_user_id IS NULL OR ar.user_id=@selected_user_id OR d.user_id=@selected_user_id);",
+        "apiKey": "fitmentExport",
+        "endpoint": "Fitment/Export",
+        "kind": "check"
+      },
+      {
+        "title": "Activate / validity",
+        "query": "SELECT TOP 1 v.id,v.fk_device_id,v.current_point_type,v.customer_recharge_date,v.next_recharge_date FROM dbo.customer_device_validity v JOIN dbo.portal_device_master d ON d.device_id=v.fk_device_id WHERE d.company_id=@company_id AND d.user_id=@selected_user_id AND d.imei=@imei ORDER BY v.id DESC;",
+        "note": "Point type 1. Requires no current validity. The API inserts or updates the validity record.",
+        "apiKey": "fitmentActivate",
+        "endpoint": "Fitment/Activate",
+        "kind": "check"
+      },
+      {
+        "title": "Recharge / extend validity",
+        "query": "SELECT TOP 1 v.id,v.fk_device_id,v.current_point_type,v.customer_recharge_date,v.next_recharge_date FROM dbo.customer_device_validity v JOIN dbo.portal_device_master d ON d.device_id=v.fk_device_id WHERE d.company_id=@company_id AND d.user_id=@selected_user_id AND d.imei=@imei ORDER BY v.id DESC;",
+        "note": "Point type 2. Requires prior activation. Extend from the later of today or current expiry.",
+        "apiKey": "fitmentRecharge",
+        "endpoint": "Fitment/Recharge",
+        "kind": "check"
       }
     ]
   },
@@ -389,35 +703,59 @@
     "events": [
       {
         "title": "Stop Type dropdown",
-        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;"
+        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;",
+        "apiKey": "routeLocationStopTypes",
+        "endpoint": "RouteLocation/GetStopTypeList",
+        "kind": "check"
       },
       {
         "title": "Load Grid (Search, Filters & Pagination)",
-        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 1000).\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\n-- Optional filters: @stop_type_ids (one id or comma list), @fk_state_id, @fk_district_id, @is_google_point.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_location_master l\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point);\n\nSELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point)\nORDER BY l.location_name, l.pk_location_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 1000).\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\n-- Optional filters: @stop_type_ids (one id or comma list), @fk_state_id, @fk_district_id, @is_google_point.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_location_master l\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point);\n\nSELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0\n  AND (@searchText = N'' OR l.location_name LIKE @pattern OR l.location_name_alt LIKE @pattern OR l.location_no LIKE @pattern)\n  AND (@stop_type_ids IS NULL OR l.fk_stop_type_id IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@stop_type_ids, ',')))\n  AND (@fk_state_id IS NULL OR l.fk_state_id = @fk_state_id)\n  AND (@fk_district_id IS NULL OR l.fk_district_id = @fk_district_id)\n  AND (@is_google_point IS NULL OR l.is_google_point = @is_google_point)\nORDER BY l.location_name, l.pk_location_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeLocationList",
+        "endpoint": "RouteLocation/GetLocationList",
+        "kind": "check"
       },
       {
         "title": "Location dropdown (by Stop Type)",
-        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@fk_stop_type_id IS NULL OR fk_stop_type_id = @fk_stop_type_id)\nORDER BY location_name;"
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@fk_stop_type_id IS NULL OR fk_stop_type_id = @fk_stop_type_id)\nORDER BY location_name;",
+        "apiKey": "routeLocationDDList",
+        "endpoint": "RouteLocation/GetLocationDDList",
+        "kind": "check"
       },
       {
         "title": "Load Location for Edit",
-        "query": "SELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0 AND l.pk_location_id = @pk_location_id;"
+        "query": "SELECT l.*, t.stop_type_name, s.StateName AS state_name, d.district_name\nFROM dbo.route_location_master l\nLEFT JOIN dbo.route_stop_type_master t ON t.pk_stop_type_id = l.fk_stop_type_id\nLEFT JOIN dbo.State_Master s ON s.StateId = l.fk_state_id\nLEFT JOIN dbo.district_master d ON d.district_id = l.fk_district_id\nWHERE l.company_id = @company_id AND l.user_id = @customer_id AND l.is_deleted = 0 AND l.pk_location_id = @pk_location_id;",
+        "apiKey": "routeLocationGet",
+        "endpoint": "RouteLocation/GetLocation",
+        "kind": "check"
       },
       {
         "title": "Create Location",
-        "query": "-- Validation: name and stop type required; latitude/longitude in range and not 0.\n-- Stop type must be global or of this company; district must belong to the selected state.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n           AND location_name = @location_name AND latitude = @latitude AND longitude = @longitude)\n  THROW 50409, 'This location already exists', 1;\n\nINSERT INTO dbo.route_location_master (\n  company_id, user_id, location_no, location_name, location_name_alt, latitude, longitude,\n  fk_stop_type_id, fk_state_id, fk_district_id, is_google_point, capture_address, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @location_no, @location_name, @location_name_alt, @latitude, @longitude,\n  @fk_stop_type_id, @fk_state_id, @fk_district_id, @is_google_point, @capture_address, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_location_id;"
+        "query": "-- Validation: name and stop type required; latitude/longitude in range and not 0.\n-- Stop type must be global or of this company; district must belong to the selected state.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n           AND location_name = @location_name AND latitude = @latitude AND longitude = @longitude)\n  THROW 50409, 'This location already exists', 1;\n\nINSERT INTO dbo.route_location_master (\n  company_id, user_id, location_no, location_name, location_name_alt, latitude, longitude,\n  fk_stop_type_id, fk_state_id, fk_district_id, is_google_point, capture_address, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, @location_no, @location_name, @location_name_alt, @latitude, @longitude,\n  @fk_stop_type_id, @fk_state_id, @fk_district_id, @is_google_point, @capture_address, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_location_id;",
+        "apiKey": "routeLocationAdd",
+        "endpoint": "RouteLocation/AddLocation",
+        "kind": "write"
       },
       {
         "title": "Update Location",
-        "query": "-- Same validation and duplicate check as Create, excluding this row (pk_location_id <> @pk_location_id).\nUPDATE dbo.route_location_master SET\n  location_no = @location_no, location_name = @location_name, location_name_alt = @location_name_alt,\n  latitude = @latitude, longitude = @longitude, fk_stop_type_id = @fk_stop_type_id,\n  fk_state_id = @fk_state_id, fk_district_id = @fk_district_id,\n  is_google_point = @is_google_point, capture_address = @capture_address, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+        "query": "-- Same validation and duplicate check as Create, excluding this row (pk_location_id <> @pk_location_id).\nUPDATE dbo.route_location_master SET\n  location_no = @location_no, location_name = @location_name, location_name_alt = @location_name_alt,\n  latitude = @latitude, longitude = @longitude, fk_stop_type_id = @fk_stop_type_id,\n  fk_state_id = @fk_state_id, fk_district_id = @fk_district_id,\n  is_google_point = @is_google_point, capture_address = @capture_address, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;",
+        "apiKey": "routeLocationUpdate",
+        "endpoint": "RouteLocation/UpdateLocation",
+        "kind": "write"
       },
       {
         "title": "Update Map Point (Lat/Lon)",
-        "query": "UPDATE dbo.route_location_master SET\n  latitude = @latitude, longitude = @longitude, capture_address = @capture_address,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+        "query": "UPDATE dbo.route_location_master SET\n  latitude = @latitude, longitude = @longitude, capture_address = @capture_address,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;",
+        "apiKey": "routeLocationUpdateGeo",
+        "endpoint": "RouteLocation/UpdateLocationGeo",
+        "kind": "write"
       },
       {
         "title": "Delete Location (Soft Delete)",
-        "query": "-- Blocked while the location is mapped to a live route or has a live geo-fence.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_mapping m JOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\n           WHERE m.fk_location_id = @pk_location_id AND r.is_deleted = 0)\n  THROW 50409, 'Location is mapped to a route. Remove it from the route first', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE fk_location_id = @pk_location_id AND is_deleted = 0)\n  THROW 50409, 'Location has a geo-fence. Delete the geo-fence first', 1;\n\nUPDATE dbo.route_location_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;"
+        "query": "-- Blocked while the location is mapped to a live route or has a live geo-fence.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_mapping m JOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\n           WHERE m.fk_location_id = @pk_location_id AND r.is_deleted = 0)\n  THROW 50409, 'Location is mapped to a route. Remove it from the route first', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE fk_location_id = @pk_location_id AND is_deleted = 0)\n  THROW 50409, 'Location has a geo-fence. Delete the geo-fence first', 1;\n\nUPDATE dbo.route_location_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @pk_location_id;",
+        "apiKey": "routeLocationDelete",
+        "endpoint": "RouteLocation/DeleteLocation",
+        "kind": "write"
       }
     ]
   },
@@ -427,31 +765,52 @@
     "events": [
       {
         "title": "Stop dropdown",
-        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY location_name;"
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude, fk_stop_type_id\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY location_name;",
+        "apiKey": "routeLocationDDList",
+        "endpoint": "RouteLocation/GetLocationDDList",
+        "kind": "check"
       },
       {
         "title": "Load Route Details Grid",
-        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeMasterList",
+        "endpoint": "RouteMaster/GetRouteList",
+        "kind": "check"
       },
       {
         "title": "Create Route with Stops",
-        "query": "-- @direction is BOTH, UP or DOWN. @stops = ordered list [{fk_location_id, scheduled_km}], at least 2.\n-- The API expands the list into rows (see note below) and runs everything in one transaction.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (company_id, user_id, route_no, route_name, scheduled_km, no_of_stops, direction,\n  is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, UPPER(@route_no), @route_name, @scheduled_km, @no_of_stops, @direction,\n  1, @actor_id, SYSDATETIMEOFFSET(), 0);\nDECLARE @route_id int = SCOPE_IDENTITY();\n\n-- One row per expanded stop:\n--   UP   : given order, direction_sn 1, label 'first-last'\n--   DOWN : given order, direction_sn 2, label 'first-last'\n--   BOTH : UP rows + reversed list as direction_sn 2, label 'last-first', km = total - km\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;"
+        "query": "-- @direction is BOTH, UP or DOWN. @stops = ordered list [{fk_location_id, scheduled_km}], at least 2.\n-- The API expands the list into rows (see note below) and runs everything in one transaction.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (company_id, user_id, route_no, route_name, scheduled_km, no_of_stops, direction,\n  is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, UPPER(@route_no), @route_name, @scheduled_km, @no_of_stops, @direction,\n  1, @actor_id, SYSDATETIMEOFFSET(), 0);\nDECLARE @route_id int = SCOPE_IDENTITY();\n\n-- One row per expanded stop:\n--   UP   : given order, direction_sn 1, label 'first-last'\n--   DOWN : given order, direction_sn 2, label 'first-last'\n--   BOTH : UP rows + reversed list as direction_sn 2, label 'last-first', km = total - km\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;",
+        "apiKey": "routeCreateWithStops",
+        "endpoint": "RouteMaster/CreateRouteWithStops",
+        "kind": "write"
       },
       {
         "title": "Load Route for Edit",
-        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km, no_of_stops, COALESCE(direction, 'BOTH') AS direction, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\n-- Stops as entered: the UP leg (DOWN leg for DOWN-only routes).\nSELECT m.*, l.location_name, l.latitude, l.longitude\nFROM dbo.route_stop_mapping m\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE m.fk_route_id = @pk_route_id AND m.direction_sn = CASE WHEN @direction = 'DOWN' THEN 2 ELSE 1 END\nORDER BY m.sequence_no;"
+        "query": "SELECT pk_route_id, route_no, route_name, scheduled_km, no_of_stops, COALESCE(direction, 'BOTH') AS direction, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\n-- Stops as entered: the UP leg (DOWN leg for DOWN-only routes).\nSELECT m.*, l.location_name, l.latitude, l.longitude\nFROM dbo.route_stop_mapping m\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE m.fk_route_id = @pk_route_id AND m.direction_sn = CASE WHEN @direction = 'DOWN' THEN 2 ELSE 1 END\nORDER BY m.sequence_no;",
+        "apiKey": "routeGetForEdit",
+        "endpoint": "RouteMaster/GetRouteForEdit",
+        "kind": "check"
       },
       {
         "title": "Update Route with Stops",
-        "query": "-- Same validation as Create; route number must not clash with another live route.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, scheduled_km = @scheduled_km,\n  no_of_stops = @no_of_stops, direction = @direction, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nDELETE FROM dbo.route_stop_mapping WHERE fk_route_id = @pk_route_id;\n-- Re-insert the expanded stop rows exactly as in Create.\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@pk_route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;"
+        "query": "-- Same validation as Create; route number must not clash with another live route.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, scheduled_km = @scheduled_km,\n  no_of_stops = @no_of_stops, direction = @direction, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nDELETE FROM dbo.route_stop_mapping WHERE fk_route_id = @pk_route_id;\n-- Re-insert the expanded stop rows exactly as in Create.\nINSERT INTO dbo.route_stop_mapping (fk_route_id, fk_location_id, sequence_no, direction, direction_sn, scheduled_km, CreatedBy, CreatedDate)\nVALUES (@pk_route_id, @fk_location_id, @sequence_no, @direction_label, @direction_sn, @stop_km, @actor_id, SYSDATETIMEOFFSET());\nCOMMIT TRANSACTION;",
+        "apiKey": "routeUpdateWithStops",
+        "endpoint": "RouteMaster/UpdateRouteWithStops",
+        "kind": "write"
       },
       {
         "title": "Show Stop On Map (stops of one direction)",
-        "query": "-- @direction_sn: 1 = UP, 2 = DOWN. The API adds distance_from_prev_km (haversine) and total_distance_km.\nSELECT m.*, l.location_name, l.latitude, l.longitude, r.route_name\nFROM dbo.route_stop_mapping m\nJOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0\n  AND m.fk_route_id = @pk_route_id AND m.direction_sn = @direction_sn\nORDER BY m.sequence_no;"
+        "query": "-- @direction_sn: 1 = UP, 2 = DOWN. The API adds distance_from_prev_km (haversine) and total_distance_km.\nSELECT m.*, l.location_name, l.latitude, l.longitude, r.route_name\nFROM dbo.route_stop_mapping m\nJOIN dbo.route_master r ON r.pk_route_id = m.fk_route_id\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0\n  AND m.fk_route_id = @pk_route_id AND m.direction_sn = @direction_sn\nORDER BY m.sequence_no;",
+        "apiKey": "routeGetStops",
+        "endpoint": "RouteMaster/GetRouteStops",
+        "kind": "check"
       },
       {
         "title": "All Routes with Stops (map view)",
-        "query": "SELECT r.pk_route_id, r.route_no, r.route_name, r.route_color,\n       m.sequence_no, m.fk_location_id, l.location_name, l.latitude, l.longitude\nFROM dbo.route_master r\nLEFT JOIN dbo.route_stop_mapping m ON m.fk_route_id = r.pk_route_id AND m.direction_sn = 1\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0 AND r.is_active = 1\nORDER BY r.route_name, m.sequence_no;"
+        "query": "SELECT r.pk_route_id, r.route_no, r.route_name, r.route_color,\n       m.sequence_no, m.fk_location_id, l.location_name, l.latitude, l.longitude\nFROM dbo.route_master r\nLEFT JOIN dbo.route_stop_mapping m ON m.fk_route_id = r.pk_route_id AND m.direction_sn = 1\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = m.fk_location_id\nWHERE r.company_id = @company_id AND r.user_id = @customer_id AND r.is_deleted = 0 AND r.is_active = 1\nORDER BY r.route_name, m.sequence_no;",
+        "apiKey": "routeGetRoutesWithStops",
+        "endpoint": "RouteMaster/GetRoutesWithStops",
+        "kind": "check"
       }
     ]
   },
@@ -461,27 +820,45 @@
     "events": [
       {
         "title": "Stop dropdown",
-        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@searchText = N'' OR location_name LIKE @pattern)\nORDER BY location_name;"
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\nSELECT TOP (2000) pk_location_id, location_name, latitude, longitude\nFROM dbo.route_location_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\n  AND (@searchText = N'' OR location_name LIKE @pattern)\nORDER BY location_name;",
+        "apiKey": "routeLocationDDList",
+        "endpoint": "RouteLocation/GetLocationDDList",
+        "kind": "check"
       },
       {
         "title": "Load Grid (Search & Pagination)",
-        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_geofence_master g\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active);\n\nSELECT g.*, l.location_name\nFROM dbo.route_geofence_master g\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = g.fk_location_id\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active)\nORDER BY g.geofence_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_geofence_master g\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active);\n\nSELECT g.*, l.location_name\nFROM dbo.route_geofence_master g\nLEFT JOIN dbo.route_location_master l ON l.pk_location_id = g.fk_location_id\nWHERE g.company_id = @company_id AND g.user_id = @customer_id AND g.is_deleted = 0\n  AND (@searchText = N'' OR g.geofence_name LIKE @pattern)\n  AND (@fk_location_id IS NULL OR g.fk_location_id = @fk_location_id)\n  AND (@is_active IS NULL OR g.is_active = @is_active)\nORDER BY g.geofence_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeGeoFenceList",
+        "endpoint": "RouteGeoFence/GetGeoFenceList",
+        "kind": "check"
       },
       {
         "title": "Load Geo Fence for Edit",
-        "query": "SELECT *\nFROM dbo.route_geofence_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;"
+        "query": "SELECT *\nFROM dbo.route_geofence_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;",
+        "apiKey": "routeGeoFenceGet",
+        "endpoint": "RouteGeoFence/GetGeoFence",
+        "kind": "check"
       },
       {
         "title": "Create Geo Fence",
-        "query": "-- @corners = 'lat lon,lat lon,...' (at least 3 distinct points, max 500). The API closes the ring.\n-- @latitude/@longitude = polygon centroid when not sent. Geo-fence name is unique per customer.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND geofence_name = @geofence_name)\n  THROW 50409, 'Geo fence name already exists', 1;\n\nINSERT INTO dbo.route_geofence_master (company_id, user_id, fk_location_id, geofence_name, latitude, longitude,\n  radius, corners, is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_location_id, @geofence_name, @latitude, @longitude,\n  @radius, @corners, @is_active, @actor_id, SYSDATETIMEOFFSET(), 0);\n\n-- The polygon is also copied to the stop (old Stop_Master.Corners).\nUPDATE dbo.route_location_master SET corners = @corners, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;"
+        "query": "-- @corners = 'lat lon,lat lon,...' (at least 3 distinct points, max 500). The API closes the ring.\n-- @latitude/@longitude = polygon centroid when not sent. Geo-fence name is unique per customer.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nIF EXISTS (SELECT 1 FROM dbo.route_geofence_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND geofence_name = @geofence_name)\n  THROW 50409, 'Geo fence name already exists', 1;\n\nINSERT INTO dbo.route_geofence_master (company_id, user_id, fk_location_id, geofence_name, latitude, longitude,\n  radius, corners, is_active, CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_location_id, @geofence_name, @latitude, @longitude,\n  @radius, @corners, @is_active, @actor_id, SYSDATETIMEOFFSET(), 0);\n\n-- The polygon is also copied to the stop (old Stop_Master.Corners).\nUPDATE dbo.route_location_master SET corners = @corners, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;",
+        "apiKey": "routeGeoFenceAdd",
+        "endpoint": "RouteGeoFence/AddGeoFence",
+        "kind": "write"
       },
       {
         "title": "Update Geo Fence",
-        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- If the fence moved to another stop, clear the copied polygon on the old stop.\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @old_fk_location_id AND @old_fk_location_id <> @fk_location_id AND corners = @old_corners;\n\nUPDATE dbo.route_geofence_master SET\n  fk_location_id = @fk_location_id, geofence_name = @geofence_name, latitude = @latitude, longitude = @longitude,\n  radius = @radius, corners = @corners, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = CASE WHEN @is_active = 1 THEN @corners END,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;"
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\n-- If the fence moved to another stop, clear the copied polygon on the old stop.\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @old_fk_location_id AND @old_fk_location_id <> @fk_location_id AND corners = @old_corners;\n\nUPDATE dbo.route_geofence_master SET\n  fk_location_id = @fk_location_id, geofence_name = @geofence_name, latitude = @latitude, longitude = @longitude,\n  radius = @radius, corners = @corners, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = CASE WHEN @is_active = 1 THEN @corners END,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id;\nCOMMIT TRANSACTION;",
+        "apiKey": "routeGeoFenceUpdate",
+        "endpoint": "RouteGeoFence/UpdateGeoFence",
+        "kind": "write"
       },
       {
         "title": "Delete Geo Fence (Soft Delete)",
-        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_geofence_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id AND corners = @corners;\nCOMMIT TRANSACTION;"
+        "query": "SET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_geofence_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_geofence_id = @pk_geofence_id;\n\nUPDATE dbo.route_location_master SET corners = NULL, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE pk_location_id = @fk_location_id AND corners = @corners;\nCOMMIT TRANSACTION;",
+        "apiKey": "routeGeoFenceDelete",
+        "endpoint": "RouteGeoFence/DeleteGeoFence",
+        "kind": "write"
       }
     ]
   },
@@ -491,27 +868,45 @@
     "events": [
       {
         "title": "Load Grid (Search & Pagination)",
-        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active);\n\nSELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active)\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\n-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [count]\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active);\n\nSELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0\n  AND (@searchText = N'' OR route_no LIKE @pattern OR route_name LIKE @pattern OR route_group_no LIKE @pattern\n       OR origin LIKE @pattern OR destination LIKE @pattern OR depot LIKE @pattern)\n  AND (@is_active IS NULL OR is_active = @is_active)\nORDER BY route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeMasterList",
+        "endpoint": "RouteMaster/GetRouteList",
+        "kind": "check"
       },
       {
         "title": "Route dropdown",
-        "query": "SELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;"
+        "query": "SELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;",
+        "apiKey": "routeMasterDDList",
+        "endpoint": "RouteMaster/GetRouteDDList",
+        "kind": "check"
       },
       {
         "title": "Load Route for Edit",
-        "query": "SELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;"
+        "query": "SELECT *\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;",
+        "apiKey": "routeMasterGet",
+        "endpoint": "RouteMaster/GetRoute",
+        "kind": "check"
       },
       {
         "title": "Create Route",
-        "query": "-- Required: route_no, route_name, route_group_no, origin, depot, destination, via,\n-- origin_to_depot, depot_to_origin, route_color, scheduled_km. route_no is upper-cased.\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (\n  company_id, user_id, route_no, route_name, route_group_no, grade, origin, depot, destination, via,\n  night_halt, origin_to_depot, depot_to_origin, route_color, scheduled_km, round_trip, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, UPPER(@route_no), @route_name, @route_group_no, @grade, @origin, @depot, @destination, @via,\n  @night_halt, @origin_to_depot, @depot_to_origin, @route_color, @scheduled_km, @round_trip, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_route_id;"
+        "query": "-- Required: route_no, route_name, route_group_no, origin, depot, destination, via,\n-- origin_to_depot, depot_to_origin, route_color, scheduled_km. route_no is upper-cased.\nIF EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND route_no = UPPER(@route_no))\n  THROW 50409, 'Route number already exists', 1;\n\nINSERT INTO dbo.route_master (\n  company_id, user_id, route_no, route_name, route_group_no, grade, origin, depot, destination, via,\n  night_halt, origin_to_depot, depot_to_origin, route_color, scheduled_km, round_trip, is_active,\n  CreatedBy, CreatedDate, is_deleted\n)\nVALUES (\n  @company_id, @customer_id, UPPER(@route_no), @route_name, @route_group_no, @grade, @origin, @depot, @destination, @via,\n  @night_halt, @origin_to_depot, @depot_to_origin, @route_color, @scheduled_km, @round_trip, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0\n);\nSELECT SCOPE_IDENTITY() AS pk_route_id;",
+        "apiKey": "routeMasterAdd",
+        "endpoint": "RouteMaster/AddRoute",
+        "kind": "write"
       },
       {
         "title": "Update Route",
-        "query": "-- Same validation as Create; route number must not clash with another live route (pk_route_id <> @pk_route_id).\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, route_group_no = @route_group_no, grade = @grade,\n  origin = @origin, depot = @depot, destination = @destination, via = @via, night_halt = @night_halt,\n  origin_to_depot = @origin_to_depot, depot_to_origin = @depot_to_origin, route_color = @route_color,\n  scheduled_km = @scheduled_km, round_trip = @round_trip, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;"
+        "query": "-- Same validation as Create; route number must not clash with another live route (pk_route_id <> @pk_route_id).\nUPDATE dbo.route_master SET\n  route_no = UPPER(@route_no), route_name = @route_name, route_group_no = @route_group_no, grade = @grade,\n  origin = @origin, depot = @depot, destination = @destination, via = @via, night_halt = @night_halt,\n  origin_to_depot = @origin_to_depot, depot_to_origin = @depot_to_origin, route_color = @route_color,\n  scheduled_km = @scheduled_km, round_trip = @round_trip, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;",
+        "apiKey": "routeMasterUpdate",
+        "endpoint": "RouteMaster/UpdateRoute",
+        "kind": "write"
       },
       {
         "title": "Delete Route (Soft Delete)",
-        "query": "-- The route fence is soft-deleted too; stop mapping rows are kept for history.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nUPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE fk_route_id = @pk_route_id AND is_deleted = 0;\nCOMMIT TRANSACTION;"
+        "query": "-- The route fence is soft-deleted too; stop mapping rows are kept for history.\nSET XACT_ABORT ON;\nBEGIN TRANSACTION;\nUPDATE dbo.route_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_id = @pk_route_id;\n\nUPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE fk_route_id = @pk_route_id AND is_deleted = 0;\nCOMMIT TRANSACTION;",
+        "apiKey": "routeMasterDelete",
+        "endpoint": "RouteMaster/DeleteRoute",
+        "kind": "write"
       }
     ]
   },
@@ -521,27 +916,45 @@
     "events": [
       {
         "title": "Route dropdown",
-        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;"
+        "query": "-- @company_id comes from the token. @customer_id is the selected customer (user_id), checked by allowedCustomer().\nSELECT pk_route_id, route_no, route_name, route_color\nFROM dbo.route_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND is_active = 1\nORDER BY route_no;",
+        "apiKey": "routeMasterDDList",
+        "endpoint": "RouteMaster/GetRouteDDList",
+        "kind": "check"
       },
       {
         "title": "Load Grid (Search & Pagination)",
-        "query": "-- Grid columns: Route No., Route Name, Route Color, Fencing Data.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT f.*, r.route_no, r.route_name, r.route_color\nFROM dbo.route_fencing_master f\nJOIN dbo.route_master r ON r.pk_route_id = f.fk_route_id AND r.is_deleted = 0\nWHERE f.company_id = @company_id AND f.user_id = @customer_id AND f.is_deleted = 0\n  AND (@fk_route_id IS NULL OR f.fk_route_id = @fk_route_id)\n  AND (@is_active IS NULL OR f.is_active = @is_active)\n  AND (@searchText = N'' OR r.route_no LIKE @pattern OR r.route_name LIKE @pattern)\nORDER BY r.route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- Grid columns: Route No., Route Name, Route Color, Fencing Data.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT f.*, r.route_no, r.route_name, r.route_color\nFROM dbo.route_fencing_master f\nJOIN dbo.route_master r ON r.pk_route_id = f.fk_route_id AND r.is_deleted = 0\nWHERE f.company_id = @company_id AND f.user_id = @customer_id AND f.is_deleted = 0\n  AND (@fk_route_id IS NULL OR f.fk_route_id = @fk_route_id)\n  AND (@is_active IS NULL OR f.is_active = @is_active)\n  AND (@searchText = N'' OR r.route_no LIKE @pattern OR r.route_name LIKE @pattern)\nORDER BY r.route_no\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeFenceList",
+        "endpoint": "RouteFencing/GetRouteFenceList",
+        "kind": "check"
       },
       {
         "title": "Load Route Fence for Edit",
-        "query": "SELECT *\nFROM dbo.route_fencing_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+        "query": "SELECT *\nFROM dbo.route_fencing_master\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;",
+        "apiKey": "routeFenceGet",
+        "endpoint": "RouteFencing/GetRouteFence",
+        "kind": "check"
       },
       {
         "title": "Create Route Fence",
-        "query": "-- @fencing_data = 'lat lon,lat lon,...' polyline (2 to 5000 points). One live fence per route.\nIF NOT EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n               AND is_deleted = 0 AND pk_route_id = @fk_route_id)\n  THROW 50400, 'Invalid Route', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_fencing_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND fk_route_id = @fk_route_id)\n  THROW 50409, 'This route already has a fence. Edit the existing fence instead', 1;\n\nINSERT INTO dbo.route_fencing_master (company_id, user_id, fk_route_id, fence_name, fencing_data, is_active,\n  CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_route_id, @fence_name, @fencing_data, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0);\nSELECT SCOPE_IDENTITY() AS pk_route_fence_id;"
+        "query": "-- @fencing_data = 'lat lon,lat lon,...' polyline (2 to 5000 points). One live fence per route.\nIF NOT EXISTS (SELECT 1 FROM dbo.route_master WHERE company_id = @company_id AND user_id = @customer_id\n               AND is_deleted = 0 AND pk_route_id = @fk_route_id)\n  THROW 50400, 'Invalid Route', 1;\nIF EXISTS (SELECT 1 FROM dbo.route_fencing_master WHERE company_id = @company_id AND user_id = @customer_id\n           AND is_deleted = 0 AND fk_route_id = @fk_route_id)\n  THROW 50409, 'This route already has a fence. Edit the existing fence instead', 1;\n\nINSERT INTO dbo.route_fencing_master (company_id, user_id, fk_route_id, fence_name, fencing_data, is_active,\n  CreatedBy, CreatedDate, is_deleted)\nVALUES (@company_id, @customer_id, @fk_route_id, @fence_name, @fencing_data, @is_active,\n  @actor_id, SYSDATETIMEOFFSET(), 0);\nSELECT SCOPE_IDENTITY() AS pk_route_fence_id;",
+        "apiKey": "routeFenceAdd",
+        "endpoint": "RouteFencing/AddRouteFence",
+        "kind": "write"
       },
       {
         "title": "Update Route Fence",
-        "query": "-- Same checks as Create, excluding this fence (pk_route_fence_id <> @pk_route_fence_id).\nUPDATE dbo.route_fencing_master SET\n  fk_route_id = @fk_route_id, fence_name = @fence_name, fencing_data = @fencing_data, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+        "query": "-- Same checks as Create, excluding this fence (pk_route_fence_id <> @pk_route_fence_id).\nUPDATE dbo.route_fencing_master SET\n  fk_route_id = @fk_route_id, fence_name = @fence_name, fencing_data = @fencing_data, is_active = @is_active,\n  UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;",
+        "apiKey": "routeFenceUpdate",
+        "endpoint": "RouteFencing/UpdateRouteFence",
+        "kind": "write"
       },
       {
         "title": "Delete Route Fence (Soft Delete)",
-        "query": "UPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;"
+        "query": "UPDATE dbo.route_fencing_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE company_id = @company_id AND user_id = @customer_id AND is_deleted = 0 AND pk_route_fence_id = @pk_route_fence_id;",
+        "apiKey": "routeFenceDelete",
+        "endpoint": "RouteFencing/DeleteRouteFence",
+        "kind": "write"
       }
     ]
   },
@@ -551,27 +964,1114 @@
     "events": [
       {
         "title": "Load Grid (Search & Pagination)",
-        "query": "-- Global types (company_id NULL) plus the company's own. @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT t.pk_stop_type_id, t.company_id, t.stop_type_name, t.is_active, t.CreatedDate, t.UpdatedDate,\n       CASE WHEN t.company_id IS NULL THEN 1 ELSE 0 END AS is_global,\n       (SELECT COUNT(*) FROM dbo.route_location_master l\n        WHERE l.fk_stop_type_id = t.pk_stop_type_id AND l.company_id = @company_id AND l.is_deleted = 0) AS location_count\nFROM dbo.route_stop_type_master t\nWHERE t.is_deleted = 0 AND (t.company_id IS NULL OR t.company_id = @company_id)\n  AND (@searchText = N'' OR t.stop_type_name LIKE @pattern)\n  AND (@is_active IS NULL OR t.is_active = @is_active)\nORDER BY t.stop_type_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;"
+        "query": "-- Global types (company_id NULL) plus the company's own. @searchText defaults to N'', @pageNumber to 1, @pageSize to 25.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT t.pk_stop_type_id, t.company_id, t.stop_type_name, t.is_active, t.CreatedDate, t.UpdatedDate,\n       CASE WHEN t.company_id IS NULL THEN 1 ELSE 0 END AS is_global,\n       (SELECT COUNT(*) FROM dbo.route_location_master l\n        WHERE l.fk_stop_type_id = t.pk_stop_type_id AND l.company_id = @company_id AND l.is_deleted = 0) AS location_count\nFROM dbo.route_stop_type_master t\nWHERE t.is_deleted = 0 AND (t.company_id IS NULL OR t.company_id = @company_id)\n  AND (@searchText = N'' OR t.stop_type_name LIKE @pattern)\n  AND (@is_active IS NULL OR t.is_active = @is_active)\nORDER BY t.stop_type_name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "routeStopTypeList",
+        "endpoint": "RouteStopType/GetStopTypeList",
+        "kind": "check"
       },
       {
         "title": "Stop Type dropdown (Add Location)",
-        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;"
+        "query": "SELECT pk_stop_type_id, stop_type_name\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND is_active = 1 AND (company_id IS NULL OR company_id = @company_id)\nORDER BY stop_type_name;",
+        "apiKey": "routeLocationStopTypes",
+        "endpoint": "RouteLocation/GetStopTypeList",
+        "kind": "check"
       },
       {
         "title": "Load Stop Type for Edit",
-        "query": "SELECT *\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND (company_id IS NULL OR company_id = @company_id) AND pk_stop_type_id = @pk_stop_type_id;"
+        "query": "SELECT *\nFROM dbo.route_stop_type_master\nWHERE is_deleted = 0 AND (company_id IS NULL OR company_id = @company_id) AND pk_stop_type_id = @pk_stop_type_id;",
+        "apiKey": "routeStopTypeGet",
+        "endpoint": "RouteStopType/GetStopType",
+        "kind": "check"
       },
       {
         "title": "Create Stop Type",
-        "query": "-- Admin only. @company_id = NULL only when a super admin sends is_global = true.\n-- Name is trimmed and must not exist among global + own company types.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_type_master WHERE is_deleted = 0\n           AND (company_id IS NULL OR company_id = @company_id) AND stop_type_name = @stop_type_name)\n  THROW 50409, 'Stop type already exists', 1;\n\nINSERT INTO dbo.route_stop_type_master (company_id, stop_type_name, is_active, is_deleted, CreatedBy, CreatedDate)\nVALUES (@type_company_id, @stop_type_name, @is_active, 0, @actor_id, SYSDATETIMEOFFSET());\nSELECT SCOPE_IDENTITY() AS pk_stop_type_id;"
+        "query": "-- Admin only. @company_id = NULL only when a super admin sends is_global = true.\n-- Name is trimmed and must not exist among global + own company types.\nIF EXISTS (SELECT 1 FROM dbo.route_stop_type_master WHERE is_deleted = 0\n           AND (company_id IS NULL OR company_id = @company_id) AND stop_type_name = @stop_type_name)\n  THROW 50409, 'Stop type already exists', 1;\n\nINSERT INTO dbo.route_stop_type_master (company_id, stop_type_name, is_active, is_deleted, CreatedBy, CreatedDate)\nVALUES (@type_company_id, @stop_type_name, @is_active, 0, @actor_id, SYSDATETIMEOFFSET());\nSELECT SCOPE_IDENTITY() AS pk_stop_type_id;",
+        "apiKey": "routeStopTypeAdd",
+        "endpoint": "RouteStopType/AddStopType",
+        "kind": "write"
       },
       {
         "title": "Update Stop Type",
-        "query": "-- Admin edits own company types; global types only by super admin. Same duplicate check, excluding this row.\nUPDATE dbo.route_stop_type_master SET\n  stop_type_name = @stop_type_name, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));"
+        "query": "-- Admin edits own company types; global types only by super admin. Same duplicate check, excluding this row.\nUPDATE dbo.route_stop_type_master SET\n  stop_type_name = @stop_type_name, is_active = @is_active, UpdatedBy = @actor_id, UpdatedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));",
+        "apiKey": "routeStopTypeUpdate",
+        "endpoint": "RouteStopType/UpdateStopType",
+        "kind": "write"
       },
       {
         "title": "Delete Stop Type (Soft Delete)",
-        "query": "-- Blocked while any live location uses the type.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE fk_stop_type_id = @pk_stop_type_id AND is_deleted = 0)\n  THROW 50409, 'Stop type is used by locations. Change those locations first', 1;\n\nUPDATE dbo.route_stop_type_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));"
+        "query": "-- Blocked while any live location uses the type.\nIF EXISTS (SELECT 1 FROM dbo.route_location_master WHERE fk_stop_type_id = @pk_stop_type_id AND is_deleted = 0)\n  THROW 50409, 'Stop type is used by locations. Change those locations first', 1;\n\nUPDATE dbo.route_stop_type_master SET\n  is_deleted = 1, is_active = 0, DeletedBy = @actor_id, DeletedDate = SYSDATETIMEOFFSET()\nWHERE is_deleted = 0 AND pk_stop_type_id = @pk_stop_type_id\n  AND (company_id = @company_id OR (@is_super_admin = 1 AND company_id IS NULL));",
+        "apiKey": "routeStopTypeDelete",
+        "endpoint": "RouteStopType/DeleteStopType",
+        "kind": "write"
+      }
+    ]
+  },
+  {
+    "id": "session",
+    "name": "Login and logout",
+    "events": [
+      {
+        "title": "Login / account and role",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.user_name=@user_name AND u.status=1 AND u.is_deleted=0;",
+        "note": "Password comparison and token creation run in the API. No password or token is displayed.",
+        "apiKey": "login",
+        "endpoint": "auth/login",
+        "kind": "check"
+      },
+      {
+        "title": "Refresh token / contract only",
+        "query": "-- No refresh handler in routes/authRoutes.js on new-vahan. No SQL to run.",
+        "apiKey": "refreshToken",
+        "endpoint": "auth/refresh",
+        "kind": "note"
+      },
+      {
+        "title": "Logout / token revocation",
+        "query": "SELECT COUNT(*) AS revoked_count FROM dbo.revoked_token WHERE user_id=@selected_user_id;",
+        "apiKey": "logout",
+        "endpoint": "auth/logout",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "dashboard",
+    "name": "Dashboard",
+    "events": [
+      {
+        "title": "Subscription dashboard / modules and entitlements",
+        "query": "SELECT m.id,m.name,m.url,mm.id AS menu_id FROM dbo.module_master m LEFT JOIN dbo.menu_master mm ON mm.module_id=m.id AND mm.status=1 AND mm.is_deleted=0 WHERE m.status=1 AND m.is_deleted=0;\nSELECT p.user_id,p.module_id,m.name,p.plan_id,p.is_paid,p.starts_at,p.expires_at FROM dbo.user_module_payment p JOIN dbo.module_master m ON m.id=p.module_id WHERE p.user_id=@selected_user_id;",
+        "apiKey": "dashboard",
+        "endpoint": "dashboard",
+        "kind": "check"
+      },
+      {
+        "title": "Overview / requests by status",
+        "query": "SELECT ur.request_status,COUNT(*) AS orders,SUM(ur.request_qty) AS devices FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) GROUP BY ur.request_status;",
+        "note": "1 pending, 2 processing, 3 dispatched, 4 rejected. Admin sees company totals. Super Admin can aggregate across companies.",
+        "apiKey": "dashboardOverview",
+        "endpoint": "dashboard/overview",
+        "kind": "check"
+      },
+      {
+        "title": "Overview / stock and SIMs",
+        "query": "SELECT d.user_id,COUNT(DISTINCT d.device_id) AS devices, COUNT(s.sim_id) AS sim_rows FROM dbo.portal_device_master d LEFT JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) GROUP BY d.user_id;",
+        "apiKey": "dashboardOverview",
+        "endpoint": "dashboard/overview",
+        "kind": "check"
+      },
+      {
+        "title": "Overview / receipts and wallet",
+        "query": "SELECT customer_id,request_status, SUM(payment_amount) AS amount FROM dbo.customer_payment WHERE company_id=@company_id AND customer_id=@selected_user_id GROUP BY customer_id,request_status;\nSELECT wallet_balance,wallet_currency FROM dbo.user_wallets WHERE company_id=@company_id AND user_id=@selected_user_id;",
+        "apiKey": "dashboardOverview",
+        "endpoint": "dashboard/overview",
+        "kind": "check"
+      },
+      {
+        "title": "Overview / activation and validity",
+        "query": "SELECT d.imei,ar.id,v.next_recharge_date FROM dbo.portal_device_master d LEFT JOIN dbo.device_activation_request ar ON ar.fk_device_id=d.device_id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "apiKey": "dashboardOverview",
+        "endpoint": "dashboard/overview",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "company-master",
+    "name": "Company Master",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT id,code,name,status,is_deleted FROM dbo.company_master WHERE is_deleted=0;",
+        "apiKey": "companyList",
+        "endpoint": "company/list",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT id,code,name,status,is_deleted FROM dbo.company_master WHERE id=@id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createCompany",
+        "endpoint": "company/create",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT id,code,name,status,is_deleted FROM dbo.company_master WHERE id=@id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updateCompany",
+        "endpoint": "company/update/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT id,code,name,status,is_deleted FROM dbo.company_master WHERE id=@id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deleteCompany",
+        "endpoint": "company/delete/{id}",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "role-master",
+    "name": "Role Master",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT id,company_id,name,rolename,status,is_deleted FROM dbo.role_master WHERE is_deleted=0 AND company_id=@company_id;",
+        "apiKey": "roleList",
+        "endpoint": "role/list",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT id,company_id,name,rolename,status,is_deleted FROM dbo.role_master WHERE id=@id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createRole",
+        "endpoint": "role/create",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT id,company_id,name,rolename,status,is_deleted FROM dbo.role_master WHERE id=@id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updateRole",
+        "endpoint": "role/update/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT id,company_id,name,rolename,status,is_deleted FROM dbo.role_master WHERE id=@id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deleteRole",
+        "endpoint": "role/delete/{id}",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "module-master",
+    "name": "Module Master",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT id,name,url,status,is_deleted FROM dbo.module_master WHERE is_deleted=0;",
+        "apiKey": "moduleList",
+        "endpoint": "module/list",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT id,name,url,status,is_deleted FROM dbo.module_master WHERE id=@id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createModule",
+        "endpoint": "module/create",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT id,name,url,status,is_deleted FROM dbo.module_master WHERE id=@id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updateModule",
+        "endpoint": "module/update/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT id,name,url,status,is_deleted FROM dbo.module_master WHERE id=@id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deleteModule",
+        "endpoint": "module/delete/{id}",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "profile",
+    "name": "My profile",
+    "events": [
+      {
+        "title": "Load profile",
+        "query": "SELECT profile_id,user_id,company_id,org_name,pk_state_id,pk_city_id,updated_by,updated_on FROM dbo.user_profile WHERE user_id=@selected_user_id AND company_id=@company_id;",
+        "apiKey": "myProfile",
+        "endpoint": "profile",
+        "kind": "check"
+      },
+      {
+        "title": "Update profile / saved fields",
+        "query": "SELECT profile_id,user_id,company_id,org_name,pk_state_id,pk_city_id,updated_by,updated_on FROM dbo.user_profile WHERE user_id=@selected_user_id AND company_id=@company_id;",
+        "apiKey": "updateMyProfile",
+        "endpoint": "profile/update",
+        "kind": "check"
+      },
+      {
+        "title": "Change password / account check",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.id=@actor_id;",
+        "note": "API compares and hashes the password. This query only confirms the account.",
+        "apiKey": "changePassword",
+        "endpoint": "profile/change-password",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "dropdowns",
+    "name": "Shared dropdowns",
+    "events": [
+      {
+        "title": "Companies",
+        "query": "SELECT id,name,code FROM dbo.company_master WHERE is_deleted=0 AND status=1;",
+        "apiKey": "companyDDLList",
+        "endpoint": "common/companyDDList",
+        "kind": "check"
+      },
+      {
+        "title": "Roles",
+        "query": "SELECT id,name,rolename FROM dbo.role_master WHERE company_id=@company_id AND is_deleted=0 AND status=1;",
+        "apiKey": "roleDDLList",
+        "endpoint": "common/roleDDList/{company_id}",
+        "kind": "check"
+      },
+      {
+        "title": "Users",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.company_id=@company_id AND u.parentId=@actor_id AND u.id<>@actor_id AND u.status=1 AND u.is_deleted=0;",
+        "apiKey": "userDDList",
+        "endpoint": "common/userDDList/{company_id}",
+        "kind": "check"
+      },
+      {
+        "title": "Parents",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.company_id=@company_id AND u.is_deleted=0;",
+        "apiKey": "parentDDLList",
+        "endpoint": "common/parentDDLList?company_id={company_id}",
+        "kind": "check"
+      },
+      {
+        "title": "Children",
+        "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.parentId=@actor_id AND u.is_deleted=0 AND u.status=1;",
+        "apiKey": "childDDLList",
+        "endpoint": "common/childDDLList",
+        "kind": "check"
+      },
+      {
+        "title": "Customer devices",
+        "query": "SELECT id,vehicle_no FROM dbo.customer_device WHERE CentralUserId=@selected_user_id ORDER BY id;",
+        "apiKey": "customerDeviceDDList",
+        "endpoint": "common/customerDeviceDDLList?user_id={user_id}",
+        "kind": "check"
+      },
+      {
+        "title": "Device makes",
+        "query": "SELECT pk_device_make_id,device_make_name FROM dbo.master_device_make WHERE is_deleted=0;",
+        "apiKey": "commonDeviceMakeList",
+        "endpoint": "Common/GetDeviceMakeList",
+        "kind": "check"
+      },
+      {
+        "title": "SIM types",
+        "query": "SELECT integrator_code,integrator_name FROM dbo.sim_integrator_master;",
+        "apiKey": "commonSimTypeList",
+        "endpoint": "Common/GetSimTypeList",
+        "kind": "check"
+      },
+      {
+        "title": "Models by make",
+        "query": "SELECT pk_device_model_id,device_model_name FROM dbo.master_device_make_model WHERE fk_device_make_id=@make_id AND is_deleted=0;",
+        "apiKey": "commonDeviceModelByMakeId",
+        "endpoint": "Common/GetDeviceModelListBymakeId/{makeId}",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "role-menus",
+    "name": "Role menu mapping",
+    "events": [
+      {
+        "title": "Load assigned menus",
+        "query": "SELECT role_id,menu_id FROM dbo.role_menu_mapping WHERE role_id=@role_id;",
+        "apiKey": "getAssignedMenus",
+        "endpoint": "role-menu/list?role_id={roleId}",
+        "kind": "check"
+      },
+      {
+        "title": "Assign menus / verify mappings",
+        "query": "SELECT role_id,menu_id FROM dbo.role_menu_mapping WHERE role_id=@role_id;",
+        "apiKey": "assignRoleMenu",
+        "endpoint": "role-menu/assign",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "role-permissions",
+    "name": "Role permissions",
+    "events": [
+      {
+        "title": "Load permissions",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "getRolePermissions",
+        "endpoint": "role-permission/list?role_id={roleId}",
+        "kind": "check"
+      },
+      {
+        "title": "Save / check replaced mappings",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "saveRolePermission",
+        "endpoint": "role-permission/save",
+        "kind": "check"
+      },
+      {
+        "title": "Remove / check remaining mappings",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "deleteRolePermission",
+        "endpoint": "role-permission/delete/",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "user-permissions",
+    "name": "User permissions",
+    "events": [
+      {
+        "title": "Load permissions",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;\nSELECT user_id,role_id,menu_id,can_view,can_add,can_edit,can_delete FROM dbo.user_permission_mapping WHERE user_id=@selected_user_id AND role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "getUserPermissionsList",
+        "endpoint": "user-permission/list?user_id={userId}",
+        "kind": "check"
+      },
+      {
+        "title": "Save / check replaced mappings",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;\nSELECT user_id,role_id,menu_id,can_view,can_add,can_edit,can_delete FROM dbo.user_permission_mapping WHERE user_id=@selected_user_id AND role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "saveUserPermissions",
+        "endpoint": "user-permission/save",
+        "kind": "check"
+      },
+      {
+        "title": "Remove / check remaining mappings",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;\nSELECT user_id,role_id,menu_id,can_view,can_add,can_edit,can_delete FROM dbo.user_permission_mapping WHERE user_id=@selected_user_id AND role_id=@role_id;",
+        "note": "The effective menu uses user-level flags before role defaults. Module entitlement checks also apply.",
+        "apiKey": "deleteUserPermission",
+        "endpoint": "user-permission/",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "module-access",
+    "name": "Module Access",
+    "events": [
+      {
+        "title": "Load entitlements and grants",
+        "query": "SELECT p.user_id,p.module_id,m.name,p.plan_id,p.is_paid,p.starts_at,p.expires_at FROM dbo.user_module_payment p JOIN dbo.module_master m ON m.id=p.module_id WHERE p.user_id=@selected_user_id;\nSELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;\nSELECT user_id,role_id,menu_id,can_view,can_add,can_edit,can_delete FROM dbo.user_permission_mapping WHERE user_id=@selected_user_id AND role_id=@role_id;",
+        "note": "Manufacturer grants purchased modules. Dealer or reseller grants only modules already delegated to them.",
+        "apiKey": "moduleAccessList",
+        "endpoint": "module-access",
+        "kind": "check"
+      },
+      {
+        "title": "Grant, restrict or revoke / verify",
+        "query": "SELECT r.menu_id,r.can_view,r.can_add,r.can_edit,r.can_delete FROM dbo.role_permission_mapping r WHERE r.role_id=@role_id;\nSELECT user_id,role_id,menu_id,can_view,can_add,can_edit,can_delete FROM dbo.user_permission_mapping WHERE user_id=@selected_user_id AND role_id=@role_id;",
+        "note": "The API replaces mappings for the selected module in a transaction. Choose the target role and user.",
+        "apiKey": "saveModuleAccess",
+        "endpoint": "module-access/save",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "subscription",
+    "name": "Module plans and payments",
+    "events": [
+      {
+        "title": "Load plans",
+        "query": "SELECT id,module_id,plan_type,duration_days,amount,status,is_deleted FROM dbo.module_plan WHERE module_id=@module_id AND is_deleted=0;",
+        "apiKey": "modulePlanList",
+        "endpoint": "module-plan/list",
+        "kind": "check"
+      },
+      {
+        "title": "Save plan / check price",
+        "query": "SELECT id,module_id,plan_type,duration_days,amount,status,is_deleted FROM dbo.module_plan WHERE id=@plan_id;",
+        "apiKey": "saveModulePlan",
+        "endpoint": "module-plan/save",
+        "kind": "check"
+      },
+      {
+        "title": "Delete plan / check deletion",
+        "query": "SELECT id,module_id,plan_type,duration_days,amount,status,is_deleted FROM dbo.module_plan WHERE id=@plan_id;",
+        "apiKey": "deleteModulePlan",
+        "endpoint": "module-plan/delete/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Create payment order",
+        "query": "SELECT id,user_id,module_id,plan_id,amount,currency,razorpay_order_id,status,created_at,paid_at FROM dbo.module_payment_order WHERE user_id=@selected_user_id AND razorpay_order_id=@order_id;",
+        "note": "Razorpay creates the order. Check the local order before verification.",
+        "apiKey": "createPaymentOrder",
+        "endpoint": "payment/create-order",
+        "kind": "check"
+      },
+      {
+        "title": "Verify payment and subscription",
+        "query": "SELECT id,user_id,module_id,plan_id,amount,currency,razorpay_order_id,status,created_at,paid_at FROM dbo.module_payment_order WHERE user_id=@selected_user_id AND razorpay_order_id=@order_id;\nSELECT p.user_id,p.module_id,m.name,p.plan_id,p.is_paid,p.starts_at,p.expires_at FROM dbo.user_module_payment p JOIN dbo.module_master m ON m.id=p.module_id WHERE p.user_id=@selected_user_id;",
+        "note": "The API verifies the gateway response before granting module access.",
+        "apiKey": "verifyPayment",
+        "endpoint": "payment/verify",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "report-master",
+    "name": "Report Master",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT id,name,status,is_deleted FROM dbo.reports_master WHERE is_deleted=0;",
+        "apiKey": "reportList",
+        "endpoint": "reportMaster/get",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT id,name,status,is_deleted FROM dbo.reports_master WHERE id=@id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createReport",
+        "endpoint": "reportMaster/create",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT id,name,status,is_deleted FROM dbo.reports_master WHERE id=@id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updateReport",
+        "endpoint": "reportMaster/update/{id}",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT id,name,status,is_deleted FROM dbo.reports_master WHERE id=@id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deleteReport",
+        "endpoint": "reportMaster/delete/{id}",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "vehicle-reports",
+    "name": "Vehicle reports",
+    "events": [
+      {
+        "title": "Distance / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   distanceReport: 'report/distanceReport. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "distanceReport",
+        "endpoint": "report/distanceReport",
+        "kind": "check"
+      },
+      {
+        "title": "Idle summary / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   idleReport: 'report/idleReports. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "idleReport",
+        "endpoint": "report/idleReports",
+        "kind": "check"
+      },
+      {
+        "title": "Idle device detail / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   idleDeviceDetail: 'report/idleDeviceDetail. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "idleDeviceDetail",
+        "endpoint": "report/idleDeviceDetail",
+        "kind": "check"
+      },
+      {
+        "title": "Trips / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   tripReport: 'report/tripReports. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "tripReport",
+        "endpoint": "report/tripReports",
+        "kind": "check"
+      },
+      {
+        "title": "Trip device detail / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   tripDeviceDetail: 'report/tripDeviceDetail. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "tripDeviceDetail",
+        "endpoint": "report/tripDeviceDetail",
+        "kind": "check"
+      },
+      {
+        "title": "Duration / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   durationReport: 'report/durationReports. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "durationReport",
+        "endpoint": "report/durationReports",
+        "kind": "check"
+      },
+      {
+        "title": "Day-wise duration / source events",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "Source rows for   dayWiseDurationReport: 'report/dayWiseDurationReport. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
+        "apiKey": "dayWiseDurationReport",
+        "endpoint": "report/dayWiseDurationReport",
+        "kind": "check"
+      },
+      {
+        "title": "Activation report",
+        "query": "SELECT r.request_id,r.fk_user_id,r.request_date,r.request_status,r.net_amount,a.Iccid,a.action FROM dbo.sim_activation_master r LEFT JOIN dbo.esim_customer_request_upload a ON a.request_id=r.request_id AND a.company_id=r.company_id WHERE r.company_id=@company_id AND (@selected_user_id IS NULL OR r.fk_user_id=@selected_user_id) AND r.request_date BETWEEN @from_date AND @to_date;",
+        "apiKey": "activationReportV2",
+        "endpoint": "Report/ActivationReportV2",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "tracking",
+    "name": "Live tracking",
+    "events": [
+      {
+        "title": "Vehicle list",
+        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
+        "apiKey": "trackingVehicles",
+        "endpoint": "tracking/vehicles",
+        "kind": "check"
+      },
+      {
+        "title": "Latest location",
+        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id AND cd.id=@device_id;",
+        "apiKey": "trackingLive",
+        "endpoint": "tracking/live",
+        "kind": "check"
+      },
+      {
+        "title": "Live stream / last known state",
+        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
+        "note": "The stream delivers live updates. This query is a snapshot.",
+        "apiKey": "trackingLiveStream",
+        "endpoint": "tracking/live/stream",
+        "kind": "check"
+      },
+      {
+        "title": "Alerts / live inputs",
+        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
+        "note": "The API derives SOS, tamper and overspeed alerts from recent event data.",
+        "apiKey": "trackingAlerts",
+        "endpoint": "tracking/alerts",
+        "kind": "check"
+      },
+      {
+        "title": "History",
+        "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "apiKey": "trackingHistory",
+        "endpoint": "tracking/history",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "vehicle-master",
+    "name": "Vehicle Master and Vahan RC",
+    "events": [
+      {
+        "title": "Vehicle list and export source",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND is_deleted=0 ORDER BY pk_vehicle_id DESC;",
+        "apiKey": "vehicleList",
+        "endpoint": "VehicleMaster/GetVehicleMasterList",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check registration",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND reg_no=@reg_no;",
+        "note": "Validate customer and normalized registration, chassis and engine values before insert.",
+        "apiKey": "addVehicle",
+        "endpoint": "VehicleMaster/AddVehicleMaster",
+        "kind": "check"
+      },
+      {
+        "title": "Edit / check updated vehicle",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
+        "apiKey": "updateVehicle",
+        "endpoint": "VehicleMaster/UpdateVehicleMaster",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check soft delete",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
+        "note": "Check is_deleted after removal.",
+        "apiKey": "deleteVehicle",
+        "endpoint": "VehicleMaster/DeleteVehicleMaster",
+        "kind": "check"
+      },
+      {
+        "title": "RC lookup fee",
+        "query": "-- VahanConfig reads the configured RC lookup price. It does not initiate a charge.",
+        "apiKey": "vahanConfig",
+        "endpoint": "VehicleMaster/VahanConfig",
+        "kind": "note"
+      },
+      {
+        "title": "Create Razorpay order / check retry",
+        "query": "SELECT id,vehicle_num,amount,currency,razorpay_order_id,status,api_attempts,created_at,paid_at,used_at FROM dbo.vahan_rc_lookup WHERE company_id=@company_id AND user_id=@actor_id AND vehicle_num=@vehicle_num ORDER BY created_at DESC;",
+        "note": "Check reusable paid lookup first. New gateway orders are stored with CREATED status.",
+        "apiKey": "vahanCreateOrder",
+        "endpoint": "VehicleMaster/VahanCreateOrder",
+        "kind": "check"
+      },
+      {
+        "title": "Verify payment and fetch RC",
+        "query": "SELECT id,vehicle_num,amount,currency,razorpay_order_id,status,api_attempts,created_at,paid_at,used_at FROM dbo.vahan_rc_lookup WHERE company_id=@company_id AND user_id=@actor_id AND razorpay_order_id=@order_id;",
+        "note": "Verify payment in vahanRcService.js before contacting Vahan. Check PAID or FAILED and retry count. Fetched RC data is separate from saving master_vehicle.",
+        "apiKey": "vahanVerifyAndFetch",
+        "endpoint": "VehicleMaster/VahanVerifyAndFetch",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "plan-category",
+    "name": "Plan Category",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT pk_category_id,category_name,is_active,is_deleted FROM dbo.master_plan_category WHERE is_deleted=0;",
+        "apiKey": "planCategoryList",
+        "endpoint": "DevicePlan/GetPlanCategoryList",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT pk_category_id,category_name,is_active,is_deleted FROM dbo.master_plan_category WHERE pk_category_id=@pk_category_id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createPlanCategory",
+        "endpoint": "DevicePlan/CreatePlanCategory",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT pk_category_id,category_name,is_active,is_deleted FROM dbo.master_plan_category WHERE pk_category_id=@pk_category_id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updatePlanCategory",
+        "endpoint": "DevicePlan/UpdatePlanCategory",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT pk_category_id,category_name,is_active,is_deleted FROM dbo.master_plan_category WHERE pk_category_id=@pk_category_id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deletePlanCategory",
+        "endpoint": "DevicePlan/DeletePlanCategory",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "plan-sub-category",
+    "name": "Plan Subcategory",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT pk_sub_category_id,fk_category_id,sub_category_name,days,extra_days,plan_rate,is_active,is_deleted FROM dbo.maste_plan_sub_category WHERE is_deleted=0 AND fk_category_id=@category_id;",
+        "apiKey": "planSubCategoryList",
+        "endpoint": "DevicePlanSubCategory/GetPlanSubCategoryList",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT pk_sub_category_id,fk_category_id,sub_category_name,days,extra_days,plan_rate,is_active,is_deleted FROM dbo.maste_plan_sub_category WHERE pk_sub_category_id=@pk_sub_category_id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createPlanSubCategory",
+        "endpoint": "DevicePlanSubCategory/CreatePlanSubCategory",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT pk_sub_category_id,fk_category_id,sub_category_name,days,extra_days,plan_rate,is_active,is_deleted FROM dbo.maste_plan_sub_category WHERE pk_sub_category_id=@pk_sub_category_id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updatePlanSubCategory",
+        "endpoint": "DevicePlanSubCategory/UpdatePlanSubCategory",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT pk_sub_category_id,fk_category_id,sub_category_name,days,extra_days,plan_rate,is_active,is_deleted FROM dbo.maste_plan_sub_category WHERE pk_sub_category_id=@pk_sub_category_id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deletePlanSubCategory",
+        "endpoint": "DevicePlanSubCategory/DeletePlanSubCategory",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "device-plan",
+    "name": "Device Plans",
+    "events": [
+      {
+        "title": "Load grid",
+        "query": "SELECT p.pk_plan_id,p.user_id,c.category_name,sc.sub_category_name,p.plan_rate,p.plan_start_date,p.plan_end_date,dsc.device_subcategory_name FROM dbo.customer_plan_master p JOIN dbo.master_plan_category c ON c.pk_category_id=p.fk_category_id JOIN dbo.maste_plan_sub_category sc ON sc.pk_sub_category_id=p.fk_sub_category_id JOIN dbo.store_device_subcategory dsc ON dsc.pk_device_subcategory_id=p.fk_device_subcategory_id WHERE p.company_id=@company_id AND p.user_id=@selected_user_id AND p.is_deleted=0;",
+        "apiKey": "devicePlanList",
+        "endpoint": "DevicePlanUpload/GetCustomerPlans",
+        "kind": "check"
+      },
+      {
+        "title": "Create / check saved row",
+        "query": "SELECT pk_plan_id,company_id,user_id,fk_category_id,fk_sub_category_id,plan_rate,plan_start_date,plan_end_date,is_deleted FROM dbo.customer_plan_master WHERE pk_plan_id=@pk_plan_id;",
+        "note": "Create via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "createDevicePlan",
+        "endpoint": "DevicePlanUpload/CreateDevicePlan",
+        "kind": "check"
+      },
+      {
+        "title": "Update / check saved row",
+        "query": "SELECT pk_plan_id,company_id,user_id,fk_category_id,fk_sub_category_id,plan_rate,plan_start_date,plan_end_date,is_deleted FROM dbo.customer_plan_master WHERE pk_plan_id=@pk_plan_id;",
+        "note": "Update via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "updateDevicePlan",
+        "endpoint": "DevicePlanUpload/UpdateCustomerPlan",
+        "kind": "check"
+      },
+      {
+        "title": "Delete / check saved row",
+        "query": "SELECT pk_plan_id,company_id,user_id,fk_category_id,fk_sub_category_id,plan_rate,plan_start_date,plan_end_date,is_deleted FROM dbo.customer_plan_master WHERE pk_plan_id=@pk_plan_id;",
+        "note": "Delete via API. Check the resulting row by primary key, including inactive or deleted records.",
+        "apiKey": "deleteDevicePlan",
+        "endpoint": "DevicePlanUpload/DeleteCustomerPlan",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "activation",
+    "name": "Device activation",
+    "events": [
+      {
+        "title": "Registration types",
+        "query": "SELECT pk_reg_type_id,reg_type_name FROM dbo.registration_type_master;",
+        "apiKey": "getRegistrationTypeList",
+        "endpoint": "Device/GetRegistrationTypeList",
+        "kind": "check"
+      },
+      {
+        "title": "Create Fitment",
+        "query": "-- One transaction. @device_id, @owner_id and @company_id come from the scoped device.\n-- @actor_id comes from session. @now and @invoice_no are server-generated.\n-- @rc_document and @aadhar_document are stored asset paths.\nINSERT INTO dbo.device_activation_request (company_id, user_id, fk_device_id, fk_state_id, fk_rto_id, fk_state_backend_map, permit_holder_name, permit_holder_mobile, permit_holder_address, permit_holder_aadhar, fk_registration_type, vehicle_no, vehicle_mfg_year, vehicle_chassis_no, vehicle_engine_no, vehicle_make, vehicle_model, rc_document, aadhar_document, fk_created_by, creation_time, last_update_on, fk_owner_id)\nVALUES (@company_id, @owner_id, @device_id, @state_id, @rto_id, @state_backend_map_id, @customer_name, @mobile, @address, @aadhaar, @registration_type_id, @vehicle_no, @registration_year, @chassis_no, @engine_no, @vehicle_make, @vehicle_model, @rc_document, @aadhar_document, @actor_id, @now, @now, @owner_id);\n-- Bind @ar_id to the generated device_activation_request.id.\nINSERT INTO dbo.device_activation_request_status (fk_ar_id, fk_status, comment, creation_time, last_update_time)\nVALUES (@ar_id, 0, 'Pending', @now, @now);\nINSERT INTO dbo.oem_fitment_certificate_details (fk_ar_id, invoice_no, invoice_date, calibration_date, recalibration, panic_count, Installation_date, type_tac_no, creation_time, last_update_time)\nVALUES (@ar_id, @invoice_no, @invoice_date, @calibration_date, @recalibration, @panic_count, @installation_date, @type_tac_no, @now, @now);\nINSERT INTO dbo.ar_certificate (fk_ar_id, backend_certificate, authority_certificate, creation_time, last_update_on)\nVALUES (@ar_id, NULL, NULL, @now, @now);",
+        "apiKey": "addActivationInfo",
+        "endpoint": "Device/AddActivationInfo",
+        "kind": "write"
+      },
+      {
+        "title": "IMEI Lookup / Registration Type dropdown",
+        "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;",
+        "apiKey": "getActivationInfo",
+        "endpoint": "Device/GetActivationInfo",
+        "kind": "check"
+      },
+      {
+        "title": "Load Grid",
+        "query": "SELECT ar.id,ar.user_id,d.imei,d.iccid,s.fk_status,v.next_recharge_date FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.is_deleted=0 AND ar.company_id=@company_id AND (@selected_user_id IS NULL OR ar.user_id=@selected_user_id OR d.user_id=@selected_user_id);",
+        "apiKey": "activationRequestList",
+        "endpoint": "Device/ActivationRequestList",
+        "kind": "check"
+      },
+      {
+        "title": "Update Status",
+        "query": "UPDATE dbo.device_activation_request_status SET fk_status=@status_id, comment=@comment, last_update_time=@now WHERE fk_ar_id=@ar_id;",
+        "apiKey": "updateArRequestStatus",
+        "endpoint": "Device/UpdateArRequestStatus",
+        "kind": "write"
+      },
+      {
+        "title": "Delete Fitment",
+        "query": "-- After API authorization, delete dependent rows first in one transaction.\nDELETE FROM dbo.device_activation_request_status WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.oem_fitment_certificate_details WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.ar_certificate WHERE fk_ar_id=@ar_id;\nDELETE FROM dbo.device_activation_request WHERE id=@ar_id;",
+        "apiKey": "deleteArRequest",
+        "endpoint": "Device/DeleteArRequest",
+        "kind": "write"
+      },
+      {
+        "title": "Raw device data today",
+        "query": "SELECT * FROM dbo.device_raw_data WHERE imei_no=@imei AND CAST(log_date AS date)=CAST(GETDATE() AS date) ORDER BY log_date DESC;",
+        "apiKey": "getDeviceRawData",
+        "endpoint": "DeviceData/GetDeviceRawData",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "taisys",
+    "name": "Taisys bulk requests",
+    "events": [
+      {
+        "title": "Verify spreadsheet",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND d.iccid=@iccid;",
+        "note": "Validate input rows before sending a request.",
+        "apiKey": "verifyTaisysBulkRequest",
+        "endpoint": "TaisysBulk/GenerateTaisysBulkRequestVerify",
+        "kind": "check"
+      },
+      {
+        "title": "Create bulk request / check parent and SIM rows",
+        "query": "SELECT p.pk_taisys_request_id,p.taisys_request_no,p.sim_count,p.total_amount,c.request_iccid FROM dbo.taisys_bulk_request_master p JOIN dbo.taisys_bulk_request_child c ON c.fk_taisys_request_id=p.pk_taisys_request_id WHERE p.company_id=@company_id AND p.taisys_request_no=@request_no;",
+        "apiKey": "createTaisysBulkRequest",
+        "endpoint": "TaisysBulk/GenerateTaisysBulkRequest",
+        "kind": "check"
+      },
+      {
+        "title": "Check ICCID / provider lookup",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND d.iccid=@iccid;",
+        "note": "The live result comes from Taisys. SQL shows cached state only.",
+        "apiKey": "getTaisysSimStatusByIccid",
+        "endpoint": "TaisysBulk/GetTaisysSimStatus/{iccid}",
+        "kind": "check"
+      },
+      {
+        "title": "Poll Taisys ticket",
+        "query": "-- Calls getSimStatusFromTaisys(requestNo). No local SELECT produces the provider response.",
+        "apiKey": "getTaisysRequestStatus",
+        "endpoint": "TaisysBulk/GetTaisyRequestStatus/{requestNo}",
+        "kind": "note"
+      }
+    ]
+  },
+  {
+    "id": "sensorise",
+    "name": "Sensorise commercial activation",
+    "events": [
+      {
+        "title": "Single activation",
+        "query": "SELECT pk_parent_request_id,posted_date,srId,srStatus,cardCount,actionRequested,closureDate FROM dbo.senso_request_parent WHERE company_id=@company_id AND srId=@sr_id;",
+        "note": "Provider request and response are handled by sensoriseService.js. Check local request status by SR ID.",
+        "apiKey": "generateCommercialActivationSingle",
+        "endpoint": "Sensorise/GenerateCommercialActivationSingle",
+        "kind": "check"
+      },
+      {
+        "title": "Bulk activation",
+        "query": "SELECT pk_parent_request_id,posted_date,srId,srStatus,cardCount,actionRequested,closureDate FROM dbo.senso_request_parent WHERE company_id=@company_id AND srId=@sr_id;",
+        "note": "Provider request and response are handled by sensoriseService.js. Check local request status by SR ID.",
+        "apiKey": "generateCommercialActivationBulk",
+        "endpoint": "Sensorise/GenerateCommercialActivationBulk",
+        "kind": "check"
+      },
+      {
+        "title": "Update provider status",
+        "query": "SELECT pk_parent_request_id,posted_date,srId,srStatus,cardCount,actionRequested,closureDate FROM dbo.senso_request_parent WHERE company_id=@company_id AND srId=@sr_id;",
+        "note": "Provider request and response are handled by sensoriseService.js. Check local request status by SR ID.",
+        "apiKey": "updateCommercialActivationStatus",
+        "endpoint": "Sensorise/UpdateCommercialActivationStatus/{srid}",
+        "kind": "check"
+      },
+      {
+        "title": "Load activation list",
+        "query": "SELECT pk_parent_request_id,posted_date,srId,srStatus,cardCount,actionRequested,closureDate FROM dbo.senso_request_parent WHERE company_id=@company_id ORDER BY posted_date DESC;",
+        "note": "Provider request and response are handled by sensoriseService.js. Check local request status by SR ID.",
+        "apiKey": "getCommercialActivationList",
+        "endpoint": "Sensorise/GetCommercialActivationList",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "sim-dashboard",
+    "name": "SIM dashboard and requests",
+    "events": [
+      {
+        "title": "Dashboard counts / source states",
+        "query": "SELECT s.card_state,s.card_status,COUNT(*) AS total FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) GROUP BY s.card_state,s.card_status;",
+        "note": "The dashboard applies additional expiry and provider rules in simDashboardService.js.",
+        "apiKey": "getSimDashboardCount",
+        "endpoint": "SimDashboard/GetSimDashboardCount/{simTypeId}",
+        "kind": "check"
+      },
+      {
+        "title": "Load SIM list",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "apiKey": "getSimStatusList",
+        "endpoint": "SimDashboard/GetSimStatusList",
+        "kind": "check"
+      },
+      {
+        "title": "ICCID and eligible plan inputs",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND d.iccid=@iccid;\nSELECT pk_plan_id,plan_rate,days,extra_days,fk_backend_id,fk_integrator_code,fk_sim_profile_id FROM dbo.customer_plan_master WHERE company_id=@company_id AND user_id=@selected_user_id AND is_active=1 AND is_deleted=0;",
+        "apiKey": "getSimRequestOptions",
+        "endpoint": "SimDashboard/GetSimRequestOptions/{iccid}",
+        "kind": "check"
+      },
+      {
+        "title": "Generate activation or renewal",
+        "query": "SELECT r.request_id,r.fk_user_id,r.request_date,r.request_status,r.net_amount,a.Iccid,a.action FROM dbo.sim_activation_master r LEFT JOIN dbo.esim_customer_request_upload a ON a.request_id=r.request_id AND a.company_id=r.company_id WHERE r.company_id=@company_id AND (@selected_user_id IS NULL OR r.fk_user_id=@selected_user_id) AND r.request_id=@request_id;\nSELECT t.transaction_id,t.transaction_type,t.amount,t.transaction_status,t.activation_request_id,w.user_id,w.wallet_balance FROM dbo.user_wallet_transactions t JOIN dbo.user_wallets w ON w.wallet_id=t.wallet_id AND w.company_id=t.company_id WHERE t.company_id=@company_id AND t.activation_request_id=@request_id;",
+        "note": "Check the local request, uploaded SIM rows and related wallet posting.",
+        "apiKey": "generateSimRequest",
+        "endpoint": "SimDashboard/GenerateSimRequest",
+        "kind": "check"
+      },
+      {
+        "title": "Refresh ticket",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND s.ticket_id=@ticket_id;",
+        "note": "The provider is queried before local status changes.",
+        "apiKey": "checkSimRequestStatus",
+        "endpoint": "SimDashboard/CheckSimRequestStatus/{ticketId}",
+        "kind": "check"
+      },
+      {
+        "title": "Update SIM details",
+        "query": "SELECT d.user_id,d.imei,d.iccid,s.card_state,s.card_status,s.valid_till_date,s.ticket_id,s.ticket_action,s.ticket_status FROM dbo.portal_device_master d JOIN dbo.sim_master s ON s.fk_product_id=d.device_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND d.iccid=@iccid;",
+        "apiKey": "updateSimDetail",
+        "endpoint": "SimDashboard/UpdateSimDetail/{iccid}",
+        "kind": "check"
+      },
+      {
+        "title": "Reject request / verify refund",
+        "query": "SELECT r.request_id,r.fk_user_id,r.request_date,r.request_status,r.net_amount,a.Iccid,a.action FROM dbo.sim_activation_master r LEFT JOIN dbo.esim_customer_request_upload a ON a.request_id=r.request_id AND a.company_id=r.company_id WHERE r.company_id=@company_id AND (@selected_user_id IS NULL OR r.fk_user_id=@selected_user_id) AND r.request_id=@request_id;\nSELECT t.transaction_id,t.transaction_type,t.amount,t.transaction_status,t.activation_request_id,w.user_id,w.wallet_balance FROM dbo.user_wallet_transactions t JOIN dbo.user_wallets w ON w.wallet_id=t.wallet_id AND w.company_id=t.company_id WHERE t.company_id=@company_id AND t.activation_request_id=@request_id;",
+        "note": "Check request and SIM state, rejection of the original posting and credit to the wallet.",
+        "apiKey": "rejectSimRequest",
+        "endpoint": "SimDashboard/RejectSimRequest",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "wallet",
+    "name": "Wallet and SIM transactions",
+    "events": [
+      {
+        "title": "Wallet statement",
+        "query": "SELECT t.transaction_id,t.transaction_type,t.amount,t.transaction_status,t.activation_request_id,w.user_id,w.wallet_balance FROM dbo.user_wallet_transactions t JOIN dbo.user_wallets w ON w.wallet_id=t.wallet_id AND w.company_id=t.company_id WHERE t.company_id=@company_id AND w.user_id=@selected_user_id ORDER BY t.transaction_time DESC;",
+        "endpoint": "dashboard/overview",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "order-requests",
+    "name": "Order requests",
+    "events": [
+      {
+        "title": "Request counts",
+        "query": "SELECT ur.request_status,COUNT(*) AS orders,SUM(ur.request_qty) AS devices FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) GROUP BY ur.request_status;",
+        "note": "Admin sees company requests, not just Manufacturer requests. Non-admin counts include raised and received requests. The request endpoint accepts request_by for non-admin filtering.",
+        "endpoint": "Request/GetRequestDashboard",
+        "kind": "check"
+      },
+      {
+        "title": "Request dashboard",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.request_status=@status_id ORDER BY ur.pk_request_id DESC;",
+        "note": "1 Pending, 2 Processing, 3 Dispatched, 4 Rejected.",
+        "endpoint": "Request/GetRequestDashboard",
+        "kind": "check"
+      },
+      {
+        "title": "Create request / verify parent",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id;",
+        "note": "parent_id comes from the creator parentId, with the request body as fallback.",
+        "endpoint": "Request/GenerateRequest",
+        "kind": "check"
+      },
+      {
+        "title": "Create request V3",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id;\nSELECT request_id,customer_request_id,customer_id,payment_amount,payment_mode_id,request_status,varify_status_id,verify_date FROM dbo.customer_payment WHERE company_id=@company_id AND customer_request_id=@request_id AND isService=0;",
+        "endpoint": "Request/GenerateRequestv3",
+        "kind": "check"
+      },
+      {
+        "title": "Invoice / check taxes",
+        "query": "SELECT item_rate,amount,cgst,sgst,igst,tax,net_amount,rounding,bill_amount,request_status,fk_payment_status_id FROM dbo.user_request WHERE company_id=@company_id AND pk_request_id=@request_id;",
+        "endpoint": "Request/GenerateRequestInvoiceV3",
+        "kind": "check"
+      },
+      {
+        "title": "Record invoice payment",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id;\nSELECT request_id,customer_request_id,customer_id,payment_amount,payment_mode_id,request_status,varify_status_id,verify_date FROM dbo.customer_payment WHERE company_id=@company_id AND customer_request_id=@request_id AND isService=0;",
+        "endpoint": "Request/GenerateRequestInvoicePaymentV3",
+        "kind": "check"
+      },
+      {
+        "title": "Open request",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id;",
+        "endpoint": "Request/GetRequestById",
+        "kind": "check"
+      },
+      {
+        "title": "Compare requesting user and delivery states",
+        "query": "SELECT p.pk_state_id AS user_state,a.pk_state_id AS shipping_state FROM dbo.user_profile p CROSS JOIN dbo.Shipping_Address a WHERE p.user_id=@selected_user_id AND a.ShipingId=@shipping_id;\nSELECT CGST,SGST,IGST FROM dbo.Master_GST WHERE Pk_gst_id=@gst_id;",
+        "endpoint": "Request/GetInterIntraStatusById",
+        "kind": "check",
+        "note": "This handler compares the requesting user profile. GetTaxCalculation uses the parent profile instead."
+      },
+      {
+        "title": "Tax rate inputs",
+        "query": "SELECT u.id,u.parentId,p.pk_state_id AS seller_state,a.pk_state_id AS shipping_state FROM dbo.user_master u LEFT JOIN dbo.user_profile p ON p.user_id=u.parentId JOIN dbo.Shipping_Address a ON a.user_id=u.id WHERE u.company_id=@company_id AND u.id=@selected_user_id AND a.ShipingId=@shipping_id;\nSELECT s.device_subcategory_name,s.device_price,g.CGST,g.SGST,g.IGST FROM dbo.store_device_subcategory s JOIN dbo.Master_GST g ON g.Pk_gst_id=s.fk_gst_id WHERE s.pk_device_subcategory_id=@product_id;",
+        "endpoint": "Request/GetTaxCalculation",
+        "kind": "check"
+      },
+      {
+        "title": "Ordered device lines",
+        "query": "SELECT l.fk_request_id,l.fk_order_header_id,l.from_user_id,l.to_user_id,d.imei FROM dbo.order_line_master l LEFT JOIN dbo.portal_device_master d ON d.device_id=l.fk_device_id WHERE l.company_id=@company_id AND l.fk_request_id=@request_id;",
+        "endpoint": "Request/GetOrderRequestDetails",
+        "kind": "check"
+      },
+      {
+        "title": "Order status and history",
+        "query": "SELECT ur.pk_request_id,ur.created_by,ur.parent_id,ur.request_qty,ur.request_status,ur.fk_category_id,ur.fk_subcategory_id,ur.fk_payment_mode_id,ur.fk_payment_status_id,ur.bill_amount,ur.created_date FROM dbo.user_request ur WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id;\nSELECT t.transaction_id,t.old_status_id,t.new_status_id,t.log_date,t.log_by,t.transaction_type_id,t.Remarks FROM dbo.user_request_transaction t JOIN dbo.user_request ur ON ur.pk_request_id=t.fk_request_id WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id ORDER BY t.log_date DESC;",
+        "note": "Diagnostic filter only. Status handlers check company for non-super-admin users and do not verify direct parent ownership.",
+        "endpoint": "Request/UpdateRequestOrderStatus",
+        "kind": "check"
+      },
+      {
+        "title": "Payment details",
+        "query": "SELECT request_id,customer_request_id,customer_id,payment_amount,payment_mode_id,request_status,varify_status_id,verify_date FROM dbo.customer_payment WHERE company_id=@company_id AND customer_request_id=@request_id AND isService=0;",
+        "endpoint": "Request/GetOrderPaymentDetails",
+        "kind": "check"
+      },
+      {
+        "title": "Payment status and history",
+        "query": "SELECT request_id,customer_request_id,customer_id,payment_amount,payment_mode_id,request_status,varify_status_id,verify_date FROM dbo.customer_payment WHERE company_id=@company_id AND customer_request_id=@request_id AND isService=0;\nSELECT t.transaction_id,t.old_status_id,t.new_status_id,t.log_date,t.log_by,t.transaction_type_id,t.Remarks FROM dbo.user_request_transaction t JOIN dbo.user_request ur ON ur.pk_request_id=t.fk_request_id WHERE ur.company_id=@company_id AND (@selected_user_id IS NULL OR ur.parent_id=@selected_user_id OR ur.created_by=@selected_user_id) AND ur.pk_request_id=@request_id ORDER BY t.log_date DESC;",
+        "endpoint": "Request/UpdateRequestPaymentStatus",
+        "kind": "check",
+        "note": "Diagnostic filter only. Status handlers check company for non-super-admin users and do not verify direct parent ownership."
+      },
+      {
+        "title": "Compare dashboard with direct manufacturer requests",
+        "endpoint": "Request/GetRequestDashboard",
+        "kind": "check",
+        "note": "Diagnostic only. Compare with Request counts to identify company requests outside the intended hierarchy.",
+        "query": "SELECT ur.pk_request_id,ur.parent_id,ur.created_by,u.user_name,r.rolename,ur.request_status,ur.request_qty FROM dbo.user_request ur JOIN dbo.user_master u ON u.id=ur.created_by JOIN dbo.role_master r ON r.id=u.role_id WHERE ur.company_id=@company_id AND ur.parent_id=@actor_id AND u.parentId=@actor_id AND UPPER(COALESCE(NULLIF(LTRIM(RTRIM(r.rolename)),''),r.name)) IN ('MANUFACTURER','MANUFACTURE');"
+      }
+    ]
+  },
+  {
+    "id": "communication",
+    "name": "Device communication",
+    "events": [
+      {
+        "title": "Model and protocol list",
+        "query": "-- External communication API. No Unified Portal SQL is executed by this client call.",
+        "note": "Communication service endpoint, separate from /api.",
+        "apiKey": "commDeviceModels",
+        "endpoint": "device-models",
+        "kind": "note"
+      },
+      {
+        "title": "Link or update device",
+        "query": "-- External communication API. No Unified Portal SQL is executed by this client call.",
+        "note": "Communication service endpoint, separate from /api.",
+        "apiKey": "commDevices",
+        "endpoint": "devices",
+        "kind": "note"
+      },
+      {
+        "title": "Bulk link devices",
+        "query": "-- External communication API. No Unified Portal SQL is executed by this client call.",
+        "note": "Communication service endpoint, separate from /api.",
+        "apiKey": "commDevicesBulk",
+        "endpoint": "devices/bulk",
+        "kind": "note"
       }
     ]
   }

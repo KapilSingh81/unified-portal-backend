@@ -21,6 +21,11 @@ export const roleModel = sequelize.define("role_master", {
         type: DataTypes.STRING(100),
         allowNull: true,
     },
+    /** INTERNAL (own team), EXTERNAL (customer, dealer, ...) or null = not set. */
+    user_category: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+    },
     status: {
         type: DataTypes.BOOLEAN,
         allowNull: false,

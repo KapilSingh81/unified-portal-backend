@@ -7,9 +7,12 @@ import {
   sim_master,
   master_plan_category,
 } from "../../models/index.js";
-import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middleware/portalAuth.js";
 import { parseExcelRows } from "../../utils/portalHelpers.js";
 import { updateSimDetailsByIccid } from "../../utils/taisysClient.js";
+
+/** Whose stock a new device goes to: Staff always adds to its Manufacturer's stock. */
+const stockOwnerId = (actor, requested) => (worksForOwner(actor) ? actor.ownerId : requested || actor.userId);
 
 export const isAlphaNum = (s) => /^[a-zA-Z0-9]+$/.test(s);
 export const isDigits = (s) => /^[0-9]+$/.test(s);
@@ -52,7 +55,7 @@ export async function changeStockDevice(input, actor, options = null) {
   const fields = options ? stockIdentifiers(input) : null;
   if (options && !fields) return { status: 400, message: "Check UID, IMEI and ICCID format" };
 
-  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(actor);
+  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(asOwner(actor));
   const scope = {
     device_id: deviceId, is_active: true, is_deleted: false, assigned_by_user_id: null,
     ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
@@ -153,7 +156,7 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   if (errs.length) return { status: 409, message: errs.join(", ") };
 
   const targetCompanyId = dto.company_id && actor.isSuperAdmin ? dto.company_id : actor.companyId;
-  const ownerUserId = dto.user_id || actor.userId;
+  const ownerUserId = stockOwnerId(actor, dto.user_id);
   const now = new Date();
 
   const device = await sequelize.transaction(async (transaction) => {
@@ -199,7 +202,7 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
       {
         company_id: targetCompanyId,
         fk_device_id: dev.device_id,
-        fk_assigned_by_user_id: actor.userId,
+        fk_assigned_by_user_id: actor.ownerId,
         fk_assigned_to_user_id: ownerUserId,
         assigned_datetime: now,
         created_by: actor.userId,
@@ -238,7 +241,7 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
     iccid: String(r[2] ?? "").trim(),
     ref_no: String(r[3] ?? "").trim(),
     company_id: params.company_id && actor.isSuperAdmin ? params.company_id : actor.companyId,
-    user_id: params.user_id || actor.userId,
+    user_id: stockOwnerId(actor, params.user_id),
     fk_device_type_id: Number(fk_device_type_id),
     fk_device_make_id: Number(fk_make_id),
     fk_device_model_id: Number(fk_model_id),
@@ -338,7 +341,7 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
         {
           company_id: item.company_id,
           fk_device_id: dev.device_id,
-          fk_assigned_by_user_id: actor.userId,
+          fk_assigned_by_user_id: actor.ownerId,
           fk_assigned_to_user_id: item.user_id,
           assigned_datetime: now,
           created_by: actor.userId,
@@ -371,7 +374,11 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
 };
 
 export const getDeviceList = async (dto = {}, actor, { exportAll = false } = {}) => {
-  const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
+  // The screen always asks for the login user's own devices; for Staff that is its Manufacturer's stock.
+  const ownList = worksForOwner(actor) && String(dto.user_id ?? "").toLowerCase() === actor.userId.toLowerCase();
+  const allowedIds = ownList
+    ? [actor.ownerId, actor.userId]
+    : await resolveAccessibleUserIds(asOwner(actor), dto.user_id || null, dto.company_id || null);
   if (!allowedIds) return { Data: [], TotalCount: 0, PageNumber: 1, PageSize: 25 };
 
   const page = Math.max(1, Number(dto.PageNumber) || 1);

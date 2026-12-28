@@ -13,6 +13,7 @@ const handle = (action) => async (req, res) => {
 
 export const ListFitments = handle(async (body, actor) => ({ status: 200, data: await service.list(body, actor), message: "Fitment records fetched" }));
 export const LookupDevice = handle(service.lookup);
+export const GetCertificateInfo = handle(service.certificateInfo);
 export const SaveFitment = handle(service.save);
 export const changeFitment = (action) => handle((body, actor) => service.change(action, body, actor));
 

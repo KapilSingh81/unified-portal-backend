@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { portalAuth } from "../../middleware/portalAuth.js";
+import { portalAuth, requireFitmentForCustomer, requireStaffPermission } from "../../middleware/portalAuth.js";
 import * as ctrl from "../../controller/masterController/vehicleMasterController.js";
 
 const router = Router();
 router.use(...portalAuth);
+const staffMay = (flag) => requireStaffPermission(["/portal/inventory/vehicles"], flag);
 
 /**
  * @swagger
@@ -59,7 +60,7 @@ router.use(...portalAuth);
  *     responses:
  *       200: { description: Vehicles fetched successfully }
  */
-router.get("/GetVehicleMasterList", ctrl.getVehicleMasterList);
+router.get("/GetVehicleMasterList", requireFitmentForCustomer, staffMay("can_view"), ctrl.getVehicleMasterList);
 
 /**
  * @swagger
@@ -75,7 +76,7 @@ router.get("/GetVehicleMasterList", ctrl.getVehicleMasterList);
  *       200: { description: Vehicle fetched successfully }
  *       404: { description: Vehicle not found }
  */
-router.get("/GetVehicleMaster/:id", ctrl.getVehicleMasterById);
+router.get("/GetVehicleMaster/:id", staffMay("can_view"), ctrl.getVehicleMasterById);
 
 /**
  * @swagger
@@ -95,7 +96,7 @@ router.get("/GetVehicleMaster/:id", ctrl.getVehicleMasterById);
  *       400: { description: Validation error }
  *       409: { description: Duplicate registration / chassis / engine number }
  */
-router.post("/AddVehicleMaster", ctrl.AddVehicleMaster);
+router.post("/AddVehicleMaster", staffMay("can_add"), ctrl.AddVehicleMaster);
 
 /**
  * @swagger
@@ -121,7 +122,7 @@ router.post("/AddVehicleMaster", ctrl.AddVehicleMaster);
  *       404: { description: Vehicle not found }
  *       409: { description: Duplicate registration / chassis / engine number }
  */
-router.post("/UpdateVehicleMaster", ctrl.UpdateVehicleMaster);
+router.post("/UpdateVehicleMaster", staffMay("can_edit"), ctrl.UpdateVehicleMaster);
 
 /**
  * @swagger
@@ -144,7 +145,7 @@ router.post("/UpdateVehicleMaster", ctrl.UpdateVehicleMaster);
  *       200: { description: Vehicle deleted successfully }
  *       404: { description: Vehicle not found }
  */
-router.post("/DeleteVehicleMaster", ctrl.DeleteVehicleMaster);
+router.post("/DeleteVehicleMaster", staffMay("can_delete"), ctrl.DeleteVehicleMaster);
 
 /**
  * @swagger
@@ -184,7 +185,7 @@ router.get("/VahanConfig", ctrl.GetVahanConfig);
  *       200: { description: "Order created (payment_required=true) or RC data (vehicle)" }
  *       409: { description: Vehicle already exists }
  */
-router.post("/VahanCreateOrder", ctrl.VahanCreateOrder);
+router.post("/VahanCreateOrder", staffMay("can_add"), ctrl.VahanCreateOrder);
 
 /**
  * @swagger
@@ -211,6 +212,6 @@ router.post("/VahanCreateOrder", ctrl.VahanCreateOrder);
  *       400: { description: Payment verification failed }
  *       502: { description: "RC API failed; data.retry tells if a free retry is allowed" }
  */
-router.post("/VahanVerifyAndFetch", ctrl.VahanVerifyAndFetch);
+router.post("/VahanVerifyAndFetch", staffMay("can_add"), ctrl.VahanVerifyAndFetch);
 
 export default router;

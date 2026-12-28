@@ -19,6 +19,7 @@ const userPermissionRouter = express.Router();
  *     description: >
  *       Saves the admin's decision for a user. Rows are stored with the user's current role_id.
  *       Menus not sent here follow the role permission. A menu sent with all flags false is blocked for this user.
+ *       A dealer or reseller can save only its own customers, with menus it has itself; menus it does not send are blocked.
  *       can_add, can_edit or can_delete true forces can_view true.
  *     tags: [UserPermission]
  *     security:

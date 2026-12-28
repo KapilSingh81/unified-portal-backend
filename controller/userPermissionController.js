@@ -1,7 +1,7 @@
 import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid, isBool } from "../utils/validate.js";
-import { getDirectUserIds, getPermissionScope, limitToScope, UNDER_DEALER } from "../utils/moduleAccess.js";
+import { getDirectUserIds, getUserPermissionScope, limitToScope, UNDER_DEALER } from "../utils/moduleAccess.js";
 import { logAction } from "../utils/auditLog.js";
 import { userModel, menuModel, moduleModel } from "../models/index.js";
 import { FLAGS, getEffectivePermissions } from "../utils/permission.js";
@@ -10,16 +10,18 @@ import { getActor, getSubtreeIds, syncUserPermissions } from "../utils/helper.js
 
 const NOT_YOURS = 'You can only manage the users under you';
 
-/** Admin: any user. Manufacturer: users under them (never themselves, never a dealer's customers), limited to the menus they can hand out. */
+/** Admin: any user. Manufacturer or dealer / reseller: users under them (never themselves, never another dealer's customers), limited to the menus they can hand out. */
 const userScope = async (req, userId) => {
     const actor = await getActor(req.userId);
-    const scope = await getPermissionScope(actor);
+    const scope = await getUserPermissionScope(actor);
     if (scope.error || !scope.flags) return scope;
     const has = (ids) => ids.some((id) => String(id).toLowerCase() === String(userId).toLowerCase());
     const [direct, subtree] = await Promise.all([getDirectUserIds(actor.user.id), getSubtreeIds(actor.user.id)]);
     if (has(direct)) return scope;
     return { error: has(subtree) ? UNDER_DEALER : NOT_YOURS };
 };
+
+const NO_FLAGS = Object.fromEntries(FLAGS.map((f) => [f, false]));
 
 // Saves the admin's decision for a user. Rows are stored with the user's current role_id.
 // permissions: [] clears all overrides (user follows the role).
@@ -56,7 +58,12 @@ const Save = async (req, res) => {
         const scope = await userScope(req, user_id);
         if (scope.error) return ResponseService.forbidden(res, scope.error);
         rows = limitToScope(rows, scope.flags);
-        const where = scope.flags ? { user_id, menu_id: [...scope.flags.keys()] } : { user_id };
+        if (scope.moduleMenus) {
+            const sent = new Map(rows.map((r) => [r.menu_id, r]));
+            rows = [...scope.moduleMenus.keys()].map((menu_id) => sent.get(menu_id) ?? { menu_id, ...NO_FLAGS });
+        }
+        const menuScope = scope.moduleMenus ?? scope.flags;
+        const where = menuScope ? { user_id, menu_id: [...menuScope.keys()] } : { user_id };
 
         const oldValues = await userPermissionMappingModel.findAll({ where, raw: true });
 
@@ -123,9 +130,12 @@ const List = async (req, res) => {
             }),
         ]);
 
+        // For a dealer's customer the role counts only inside a module that was given to the customer itself
+        const givenModules = new Set([...effective.values()]
+            .filter((p) => p.source === 'user' && p.can_view).map((p) => scope.moduleMenus?.get(p.menu_id)));
         const overrideIdByMenu = new Map(overrides.map((o) => [o.menu_id, o.id]));
         const data = menus.filter((m) => !scope.flags || scope.flags.has(m.id)).map(({ module, ...m }) => {
-            const p = effective.get(m.id);
+            const p = scope.moduleMenus && !givenModules.has(m.module_id) ? undefined : effective.get(m.id);
             const flags = Object.fromEntries(FLAGS.map((f) => [f, p?.[f] ?? false]));
             return {
                 ...m,
@@ -158,7 +168,9 @@ const remove = async (req, res) => {
         if (scope.flags && !scope.flags.has(row.menu_id)) return ResponseService.forbidden(res, NOT_YOURS);
 
         const oldValues = row.toJSON();
-        await row.destroy();
+        // A dealer's customer must not fall back to the role, so the row stays without any right
+        if (scope.moduleMenus) await row.update(NO_FLAGS);
+        else await row.destroy();
         await logAction({ userId: req.userId, tableName: 'user_permission_mapping', actionType: 'DELETE', recordId: id, oldValues });
         return ResponseService.success(res, 'User permission removed successfully');
     } catch (error) {

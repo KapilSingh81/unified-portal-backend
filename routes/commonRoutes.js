@@ -79,6 +79,12 @@ commonRouter.get("/moduleDDList", Auth, moduleDDList);
  *           type: string
  *           format: uuid
  *         description: Company id
+ *       - in: query
+ *         name: scope
+ *         schema:
+ *           type: string
+ *           enum: [all, work, fitment]
+ *         description: A manufacturer gets only its internal Staff; "all" returns every direct child user; "work" gives Staff the resellers and customers of its manufacturer, "fitment" does the same for a Technician
  *     responses:
  *       200:
  *         description: List of active users of the company

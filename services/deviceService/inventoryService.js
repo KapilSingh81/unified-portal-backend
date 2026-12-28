@@ -2,24 +2,26 @@ import { Op, QueryTypes } from "sequelize";
 import { isUuid } from "../../utils/validate.js";
 import { sequelize } from "../../config/db.config.js";
 import { cust_device_master, portal_device_master, userModel } from "../../models/index.js";
-import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middleware/portalAuth.js";
+import { isExternalRole, roleIdsWhere } from "../../utils/userType.js";
+import { isStaffForOwner } from "../masterService/vehicleMasterService.js";
 import { linkDeviceWithCustomer } from "../../utils/portalHelpers.js";
 import { USER_ROLE, withRoleName } from "../../utils/helper.js";
 import { INVENTORY_REPORT } from "../../models/device/inventoryDashboardDto.js";
 
 // Stage depends on who is looking: a device held by the viewer is Available to them, even when a parent
-// assigned it. It is Assigned once it is with someone else (:viewerId = logged-in user).
+// assigned it. It is Assigned once it is with someone else (:viewerId = logged-in user, for Staff its Manufacturer).
 const AVAILABLE_SQL = "(d.assigned_by_user_id IS NULL OR d.user_id = :viewerId)";
 const ASSIGNED_SQL = "(d.assigned_by_user_id IS NOT NULL AND (d.user_id IS NULL OR d.user_id <> :viewerId))";
 
 export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false } = {}) => {
-  const allowedIds = await resolveAccessibleUserIds(actor, dto.user_id || null, dto.company_id || null);
+  const allowedIds = await resolveAccessibleUserIds(asOwner(actor), dto.user_id || null, dto.company_id || null);
   if (!allowedIds) {
     return { Summary: { total: 0, assigned: 0, unassigned: 0, expired_device: 0 }, Data: [], TotalCount: 0, PageNumber: 1, PageSize: 25 };
   }
 
   const filters = ["d.is_deleted = 0", "d.is_active = 1"];
-  const replacements = { viewerId: actor.userId };
+  const replacements = { viewerId: actor.ownerId };
   if (!actor.isSuperAdmin) {
     filters.push("d.company_id = :companyId");
     replacements.companyId = actor.companyId;
@@ -31,7 +33,11 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
     if (!allowedIds.length) {
       return { Summary: { total: 0, assigned: 0, unassigned: 0, expired_device: 0 }, Data: [], TotalCount: 0, PageNumber: 1, PageSize: 25 };
     }
-    filters.push("(d.user_id IN (:userIds) OR d.assigned_by_user_id IN (:userIds))");
+    // Staff owns no stock: selecting it lists the devices it uploaded or transferred
+    const staffWork = dto.user_id && (await isStaffForOwner(allowedIds[0]))
+      ? " OR EXISTS (SELECT 1 FROM cust_device_master w WHERE w.fk_device_id = d.device_id AND w.created_by IN (:userIds))"
+      : "";
+    filters.push(`(d.user_id IN (:userIds) OR d.assigned_by_user_id IN (:userIds)${staffWork})`);
     replacements.userIds = allowedIds;
   }
 
@@ -124,17 +130,22 @@ export const getInventoryDashboard = async (dto = {}, actor, { exportAll = false
   };
 };
 
-const transferChildScope = (actor) => ({
-  id: { [Op.ne]: actor.userId },
-  parentId: actor.userId,
-  company_id: actor.user?.company_id ?? actor.companyId,
-  status: true,
-  is_deleted: false,
-});
+/** Direct child users; Staff transfers to the resellers and customers of its Manufacturer. */
+const transferChildScope = async (actor) => {
+  const company_id = actor.user?.company_id ?? actor.companyId;
+  return {
+    id: { [Op.ne]: actor.ownerId },
+    parentId: actor.ownerId,
+    company_id,
+    status: true,
+    is_deleted: false,
+    ...(worksForOwner(actor) ? { role_id: { [Op.in]: await roleIdsWhere(company_id, isExternalRole) } } : {}),
+  };
+};
 
 export async function getInventoryTransferChildren(actor) {
   const users = await userModel.findAll({
-    where: transferChildScope(actor),
+    where: await transferChildScope(actor),
     attributes: ["id", "user_name", "first_name", "last_name"],
     order: [["first_name", "ASC"], ["user_name", "ASC"]],
     include: [USER_ROLE],
@@ -149,18 +160,19 @@ export async function transferAvailableInventory({ deviceIds, toUserId } = {}, a
     return { status: 400, message: "Select up to 100 devices and a destination user" };
   }
   const ids = [...new Set(deviceIds)];
-  const allowed = await resolveAccessibleUserIds(actor);
+  const allowed = await resolveAccessibleUserIds(asOwner(actor));
+  const childScope = await transferChildScope(actor);
   if (!actor.isAdmin && !allowed?.length) return { status: 403, message: "Inventory access denied" };
 
   return sequelize.transaction(async (transaction) => {
-    const target = await userModel.findOne({ where: { [Op.and]: [transferChildScope(actor), { id: toUserId }] }, transaction });
+    const target = await userModel.findOne({ where: { [Op.and]: [childScope, { id: toUserId }] }, transaction });
     if (!target) return { status: 404, message: "Select an active direct child user" };
 
     const devices = await portal_device_master.findAll({
       where: {
         device_id: { [Op.in]: ids }, company_id: target.company_id, is_deleted: false, is_active: true,
-        // unassigned stock, or a device a parent assigned to the logged-in user
-        [Op.or]: [{ assigned_by_user_id: null }, { user_id: actor.userId }],
+        // unassigned stock, or a device a parent assigned to the logged-in user (for Staff: to its Manufacturer)
+        [Op.or]: [{ assigned_by_user_id: null }, { user_id: actor.ownerId }],
         ...(actor.isAdmin ? {} : { user_id: { [Op.in]: allowed } }),
       },
       raw: true,
@@ -211,7 +223,7 @@ export async function delinkAssignedInventory({ deviceIds } = {}, actor) {
   }
 
   const ids = [...new Set(deviceIds)].sort((a, b) => a - b);
-  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(actor);
+  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(asOwner(actor));
 
   return sequelize.transaction(async (transaction) => {
     const devices = await portal_device_master.findAll({

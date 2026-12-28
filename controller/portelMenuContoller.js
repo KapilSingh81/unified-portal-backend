@@ -3,8 +3,8 @@ import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
-import { canGiveModules, canSubscribe } from "../utils/userType.js";
-import { getInheritedModules, isFixedSidebarModule, needsExplicitEdit } from "../utils/moduleAccess.js";
+import { canGiveModules, canSubscribe, isViewOnlyInModules } from "../utils/userType.js";
+import { getInheritedModules, isFixedSidebarModule, isMenuClosedForRole, needsExplicitEdit } from "../utils/moduleAccess.js";
 
 export { isFixedSidebarModule };
 
@@ -12,9 +12,10 @@ const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 const byDisplayOrder = (a, b) =>
     (a.display_order ?? Number.MAX_SAFE_INTEGER) - (b.display_order ?? Number.MAX_SAFE_INTEGER);
 
-const buildModuleMenuTree = (menus, effective, grantFullAccess, requireExplicitEditAndDelete = false) => {
+const buildModuleMenuTree = (menus, effective, grantFullAccess, requireExplicitEditAndDelete = false, viewOnly = false) => {
     const flagsOf = (menuId) =>
         Object.fromEntries(FLAGS.map((flag) => {
+            if (viewOnly && flag !== 'can_view') return [flag, false];
             const requiresPermission = requireExplicitEditAndDelete && ['can_edit', 'can_delete'].includes(flag);
             return [flag, (grantFullAccess && !requiresPermission) || effective.get(menuId)?.[flag] === true];
         }));
@@ -136,7 +137,7 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
             }
 
             for (const mod of sidebarModules) {
-                const modMenus = menusByModule.get(mod.id) ?? [];
+                const modMenus = (menusByModule.get(mod.id) ?? []).filter((m) => isAdmin || !isMenuClosedForRole(m, role));
                 if (!modMenus.length) continue;
 
                 const { rootsByModule, toItem } = buildModuleMenuTree(modMenus, effective, isAdmin);
@@ -229,8 +230,9 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
     const grantFullAccess = isAdmin || (!isSidebarModule && !inherited && !hasExplicitModulePerms);
 
     const requireExplicitEditAndDelete = !isAdmin && needsExplicitEdit(menus);
-    const visibleMenus = isAdmin ? menus : menus.filter((m) => canShowDriverMenu(m, effective));
-    const { rootsByModule, toItem } = buildModuleMenuTree(visibleMenus, effective, grantFullAccess, requireExplicitEditAndDelete);
+    const visibleMenus = isAdmin ? menus : menus.filter((m) => !isMenuClosedForRole(m, role) && canShowDriverMenu(m, effective));
+    const { rootsByModule, toItem } = buildModuleMenuTree(visibleMenus, effective, grantFullAccess, requireExplicitEditAndDelete,
+        !isAdmin && !isSidebarModule && isViewOnlyInModules(role));
 
     const modulesWithMenus = new Set(menus.map((m) => m.module_id));
 

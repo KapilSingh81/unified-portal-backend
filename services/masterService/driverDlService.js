@@ -3,6 +3,7 @@ import Razorpay from "razorpay";
 import { Op } from "sequelize";
 import { Driver } from "../../models/master/driverMasterModel.js";
 import { driver_dl_lookup } from "../../models/master/driverDlLookupModel.js";
+import { asOwner } from "../../middleware/portalAuth.js";
 import { allowedCustomer, toDateOnly } from "./vehicleMasterService.js";
 
 const REUSE_HOURS = 24;
@@ -87,7 +88,7 @@ async function fulfil(lookup) {
 }
 
 export async function createLookupOrder(input, actor) {
-  const customer_id = await allowedCustomer(actor, input.user_id);
+  const customer_id = await allowedCustomer(asOwner(actor), input.user_id);
   const dl_number = normalize(input.dlNumber);
   const dob = toDateOnly(input.dob);
   if (!customer_id || !/^[A-Z0-9][A-Z0-9/-]{4,31}$/.test(dl_number) ||
@@ -118,7 +119,7 @@ export async function createLookupOrder(input, actor) {
 export const verifyAndFetch = async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature }, actor) => {
   if (!razorpay_order_id) return { status: 400, message: "razorpay_order_id is required" };
   const lookup = await driver_dl_lookup.findOne({ where: { razorpay_order_id, user_id: actor.userId, company_id: actor.companyId } });
-  if (!lookup || !await allowedCustomer(actor, lookup.customer_id)) return { status: 404, message: "Lookup order not found" };
+  if (!lookup || !await allowedCustomer(asOwner(actor), lookup.customer_id)) return { status: 404, message: "Lookup order not found" };
 
   if (lookup.status === "CREATED") {
     if (!razorpay_payment_id || !razorpay_signature) {

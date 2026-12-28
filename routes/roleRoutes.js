@@ -15,7 +15,7 @@ const roleRouter = express.Router();
  * @swagger
  * /api/role/create:
  *   post:
- *     summary: Create a role
+ *     summary: Create a role (admin only)
  *     tags: [Role]
  *     requestBody:
  *       required: true
@@ -31,6 +31,11 @@ const roleRouter = express.Router();
  *               name:
  *                 type: string
  *                 example: Admin
+ *               user_category:
+ *                 type: string
+ *                 nullable: true
+ *                 enum: [INTERNAL, EXTERNAL]
+ *                 description: Optional
  *               status:
  *                 type: boolean
  *                 example: true
@@ -66,7 +71,7 @@ roleRouter.get('/list', Auth, List);
  * @swagger
  * /api/role/update/{id}:
  *   put:
- *     summary: Update a role
+ *     summary: Update a role (admin only)
  *     tags: [Role]
  *     parameters:
  *       - in: path
@@ -83,9 +88,18 @@ roleRouter.get('/list', Auth, List);
  *             type: object
  *             required: [name]
  *             properties:
+ *               company_id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Optional; can change only while no user has this role
  *               name:
  *                 type: string
  *                 example: Manager
+ *               user_category:
+ *                 type: string
+ *                 nullable: true
+ *                 enum: [INTERNAL, EXTERNAL]
+ *                 description: Optional; not sent = unchanged, null = cleared
  *               status:
  *                 type: boolean
  *     responses:
@@ -100,7 +114,7 @@ roleRouter.put('/update/:id', Auth, update);
  * @swagger
  * /api/role/delete/{id}:
  *   delete:
- *     summary: Delete a role (soft delete). Blocked if users are still assigned.
+ *     summary: Delete a role (admin only, soft delete). Blocked if users are still assigned.
  *     tags: [Role]
  *     parameters:
  *       - in: path
