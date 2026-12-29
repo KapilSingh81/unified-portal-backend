@@ -79,6 +79,14 @@ const buildMessage = (row, { title, body, data }) => {
     };
 };
 
+/** Sends to one phone where nobody is logged in yet (signup OTP). Throws when Firebase does not accept it. */
+export const sendToPhone = (fcmToken, { title, body, data = {} }, expiresAt) =>
+    getFcm().send(buildMessage({ fcm_token: fcmToken.trim(), expires_at: expiresAt }, { title, body, data }));
+
+/** True when the error is about the phone's token and not about Firebase or our setup. */
+export const isBadTokenError = (err) =>
+    [...DEAD_TOKEN_CODES, "messaging/invalid-argument", "messaging/mismatched-credential"].includes(err?.code);
+
 /**
  * Sends a notification to every phone where these users are logged in right now.
  * Logged-out and expired logins and inactive or deleted users are left out.
