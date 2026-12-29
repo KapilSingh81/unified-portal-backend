@@ -30,13 +30,13 @@ export const ExportDeviceList = async (req, res) => {
     return ResponseService.error(res, err.message);
   }
 };
-export const AddStockDevice = async (req, res) => {
+export const SingleUploadDevice = async (req, res) => {
   try {
     const options = parseDeviceUploadOptions(req.body);
     if (!options || !(await svc.validateDeviceUploadOptions(options))) {
       return ResponseService.badRequest(res, "Select a valid product, device make, model, SIM type and backend");
     }
-    return respond(res, await svc.addStockDevice(req.body, options, req.actor));
+    return respond(res, await svc.singleUploadDevice(req.body, options, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }
@@ -77,7 +77,7 @@ export const VerifyUploadDeviceData = async (req, res) => {
 };
 
 /** Imports devices from a validated Excel upload. */
-export const UploadDeviceData = async (req, res) => {
+export const BulkUploadDevice = async (req, res) => {
   try {
     if (!req.file) return ResponseService.badRequest(res, "File is required");
     const params = { ...req.query, ...req.body };
@@ -85,7 +85,7 @@ export const UploadDeviceData = async (req, res) => {
     if (!options || !(await svc.validateDeviceUploadOptions(options))) {
       return ResponseService.badRequest(res, "Select a valid product, device make, model, SIM type and backend");
     }
-    return respond(res, await svc.uploadDeviceData(req.file.buffer, params, req.actor));
+    return respond(res, await svc.bulkUploadDevice(req.file.buffer, params, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

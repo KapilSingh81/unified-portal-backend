@@ -1,26 +1,22 @@
 import { sim_master } from "../models/index.js";
-import { appendPortalLog, parseFlexibleDate } from "./portalHelpers.js";
-
-const TAISYS_ACTIVATION_URL =
-  process.env.TAISYS_ACTIVATION_URL || "https://apiesim.taisys.in/esim/api-req/cust-upld";
-const TAISYS_PREPROD_ACTIVATION_URL =
-  process.env.TAISYS_PREPROD_URL || "https://preprod.taisys.in/esimV2/api-req/cust-upld";
-const TAISYS_STATUS_URL =
-  process.env.TAISYS_STATUS_URL || "https://apiesim.taisys.in/esim/api-req/sim-status";
-const TAISYS_DETAILS_V2_URL =
-  process.env.TAISYS_DETAILS_V2_URL || "https://apiesim.taisys.in/esim/client/v1/customer/get-device-details";
-const TAISYS_CLIENT_ID = process.env.TAISYS_CLIENT_ID || "THk28DCEYj4VrriJ3XQOq5m9m";
-const TAISYS_CLIENT_SECRET = process.env.TAISYS_CLIENT_SECRET || "IY3Aa-Dz9Kl-CqC6W-YNd2O-z93tp";
+import { appendPortalLog, parseFlexibleDate, requireEnv } from "./portalHelpers.js";
 
 const taisysJsonHeaders = () => ({
   "Content-Type": "application/json",
-  Client_ID: TAISYS_CLIENT_ID,
-  Client_Secret: TAISYS_CLIENT_SECRET,
+  Client_ID: requireEnv("TAISYS_CLIENT_ID"),
+  Client_Secret: requireEnv("TAISYS_CLIENT_SECRET"),
+});
+
+/** SIM details lookup has its own client; activation calls keep TAISYS_CLIENT_ID / TAISYS_CLIENT_SECRET. */
+const taisysDetailsHeaders = () => ({
+  "Content-Type": "application/json",
+  Client_ID: requireEnv("TAISYS_DETAILS_CLIENT_ID"),
+  Client_Secret: requireEnv("TAISYS_DETAILS_CLIENT_SECRET"),
 });
 
 const taisysAuthHeaders = () => ({
-  Client_ID: TAISYS_CLIENT_ID,
-  Client_Secret: TAISYS_CLIENT_SECRET,
+  Client_ID: requireEnv("TAISYS_CLIENT_ID"),
+  Client_Secret: requireEnv("TAISYS_CLIENT_SECRET"),
 });
 
 const buildTaisysFormData = (fields) => {
@@ -34,7 +30,7 @@ const buildTaisysFormData = (fields) => {
 };
 
 export const getSimStatusFromTaisys = async (reqId) => {
-  const res = await fetch(TAISYS_STATUS_URL, {
+  const res = await fetch(requireEnv("TAISYS_STATUS_URL"), {
     method: "POST",
     headers: taisysJsonHeaders(),
     body: JSON.stringify({ reqId }),
@@ -50,10 +46,10 @@ export const getSimDetailsFromTaisys = async (iccid) => {
 };
 
 export const getBulkSimDetailsFromTaisys = async (iccidList) => {
-  const res = await fetch(TAISYS_DETAILS_V2_URL, {
+  const res = await fetch(requireEnv("TAISYS_DETAILS_V2_URL"), {
     method: "POST",
-    headers: taisysJsonHeaders(),
-    body: JSON.stringify({ DeviceIccid: iccidList }),
+    headers: taisysDetailsHeaders(),
+    body: JSON.stringify({ deviceIccid: iccidList }),
     signal: AbortSignal.timeout(25000),
   });
   const text = await res.text();
@@ -63,7 +59,7 @@ export const getBulkSimDetailsFromTaisys = async (iccidList) => {
 
 export const callTaisysCustUpload = async (fields, usePreprod = false) => {
   appendPortalLog("TaisysApi", "========= REQUEST START =========");
-  const url = usePreprod ? TAISYS_PREPROD_ACTIVATION_URL : TAISYS_ACTIVATION_URL;
+  const url = requireEnv(usePreprod ? "TAISYS_PREPROD_URL" : "TAISYS_ACTIVATION_URL");
   const form = buildTaisysFormData(fields);
   const res = await fetch(url, {
     method: "POST",
@@ -202,37 +198,59 @@ export const generateActivationRequestSimplePreprod = async (action, iccid, mont
     true
   );
 
+/** sim_master fields from a successful (LCM_001) Taisys reply, without blank values; null for any other reply. */
+const toSimDetails = (result) => {
+  const code = result?.apiResponseCode || result?.ApiResponseCode;
+  const sim = (result?.ImeiEntity || result?.imeiEntity || [])[0];
+  if (code !== "LCM_001" || !sim) return null;
+  const details = {
+    first_imsi: sim.imei || sim.Imei,
+    first_tsp: sim.operator1 || sim.Operator1,
+    first_sim: sim.primaryMSISDN || sim.PrimaryMSISDN,
+    first_status: sim.primaryStatus || sim.PrimaryStatus,
+    second_tsp: sim.operator2 || sim.Operator2,
+    second_sim: sim.fallbackMSISDN || sim.FallbackMSISDN,
+    second_status: sim.fallbackStatus || sim.FallbackStatus,
+    card_state: sim.cardState || sim.CardState,
+    card_status: sim.cardStatus || sim.CardStatus,
+    activated_date: parseFlexibleDate(sim.activateOn || sim.ActivateOn),
+    valid_till_date: parseFlexibleDate(sim.expiredOn || sim.ExpiredOn),
+    sim_plan: sim.plan || sim.Plan,
+    singleDualStatus: sim.singleDualStatus || sim.SingleDualStatus,
+    fallBackIccid: sim.fallBackIccid || sim.FallBackIccid,
+  };
+  return {
+    ...Object.fromEntries(Object.entries(details).filter(([, value]) => value)),
+    apiResponseCode: code,
+    apiResponseMsg: result.apiResponseMsg || result.ApiResponseMsg || null,
+    last_updated_date: new Date(),
+  };
+};
+
+/** Looks up a SIM before its device is saved: { details } only for LCM_001, otherwise { error }. */
+export const verifySimWithTaisys = async (iccid) => {
+  try {
+    const result = await getSimDetailsFromTaisys(iccid);
+    const details = toSimDetails(result);
+    if (details) return { details };
+    const code = result?.apiResponseCode || result?.ApiResponseCode || result?.status || "no code";
+    appendPortalLog("TaisysSync", `REJECTED | ${iccid} | ${code} | ${result?.apiResponseMsg || result?.ApiResponseMsg || result?.message || ""}`);
+    return {
+      error: code === "NDFX001" ? "ICCID does not belong to your Taisys account" : `SIM not verified by Taisys (${code})`,
+    };
+  } catch (err) {
+    appendPortalLog("TaisysSync", `UNREACHABLE | ${iccid} | ${err.message}`);
+    return { error: "Taisys is not reachable, please try again", unreachable: true };
+  }
+};
+
 export const updateSimDetailsByIccid = async (deviceIccid) => {
   const result = await getSimDetailsFromTaisys(deviceIccid);
-  const code = result.apiResponseCode || result.ApiResponseCode;
-  const entities = result.ImeiEntity || result.imeiEntity || [];
-
-  if (code === "LCM_001" && entities.length > 0) {
-    const sim = entities[0];
+  const details = toSimDetails(result);
+  if (details) {
     const simData = await sim_master.findOne({ where: { iccid: deviceIccid } });
-    if (simData) {
-      await simData.update({
-        first_imsi: sim.imei || sim.Imei || simData.first_imsi,
-        first_tsp: sim.operator1 || sim.Operator1 || simData.first_tsp,
-        first_sim: sim.primaryMSISDN || sim.PrimaryMSISDN || simData.first_sim,
-        first_status: sim.primaryStatus || sim.PrimaryStatus || simData.first_status,
-        second_tsp: sim.operator2 || sim.Operator2 || simData.second_tsp,
-        second_sim: sim.fallbackMSISDN || sim.FallbackMSISDN || simData.second_sim,
-        second_status: sim.fallbackStatus || sim.FallbackStatus || simData.second_status,
-        card_state: sim.cardState || sim.CardState || simData.card_state,
-        card_status: sim.cardStatus || sim.CardStatus || simData.card_status,
-        activated_date: parseFlexibleDate(sim.activateOn || sim.ActivateOn) || simData.activated_date,
-        valid_till_date: parseFlexibleDate(sim.expiredOn || sim.ExpiredOn) || simData.valid_till_date,
-        sim_plan: sim.plan || sim.Plan || simData.sim_plan,
-        singleDualStatus: sim.singleDualStatus || sim.SingleDualStatus || simData.singleDualStatus,
-        fallBackIccid: sim.fallBackIccid || sim.FallBackIccid || simData.fallBackIccid,
-        apiResponseCode: code,
-        apiResponseMsg: result.apiResponseMsg || result.ApiResponseMsg || null,
-        last_updated_date: new Date(),
-      });
-    }
+    if (simData) await simData.update(details);
   }
-
   return result;
 };
 

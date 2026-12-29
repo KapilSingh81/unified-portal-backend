@@ -33,6 +33,13 @@ export const parseFlexibleDate = (val) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+/** Reads a required .env value; the error names the missing key. */
+export const requireEnv = (name) => {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`${name} is not set in .env`);
+  return value;
+};
+
 /** Formats Date to dd-MM-yyyy. */
 export const formatDDMMYYYY = (val) => {
   if (!val) return null;

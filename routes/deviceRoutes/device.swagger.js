@@ -66,7 +66,7 @@
  *         description: Request completed
  *       '401':
  *         description: Authentication required
- * /api/Device/UploadDeviceData:
+ * /api/Device/BulkUploadDevice:
  *   post:
  *     tags: [Device]
  *     summary: Upload Device Data
@@ -89,7 +89,7 @@
  *         description: Request completed
  *       '401':
  *         description: Authentication required
- * /api/Device/AddStockDevice:
+ * /api/Device/SingleUploadDevice:
  *   post:
  *     tags: [Device]
  *     summary: Add Stock Device

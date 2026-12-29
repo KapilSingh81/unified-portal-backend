@@ -154,7 +154,7 @@ router.post("/VerifyUploadDeviceData", requireStaffPermission(["/portal/inventor
 
 /**
  * @swagger
- * /api/Device/UploadDeviceData:
+ * /api/Device/BulkUploadDevice:
  *   post:
  *     summary: Import devices from a validated Excel upload
  *     description: Inserts valid unique devices from the Excel file. Option IDs can be sent in form-data or query parameters.
@@ -205,11 +205,11 @@ router.post("/VerifyUploadDeviceData", requireStaffPermission(["/portal/inventor
  *       500:
  *         description: Internal server error
  */
-router.post("/UploadDeviceData", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), excelUpload.single("file"), ctrl.UploadDeviceData);
+router.post("/BulkUploadDevice", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), excelUpload.single("file"), ctrl.BulkUploadDevice);
 
 /**
  * @swagger
- * /api/Device/AddStockDevice:
+ * /api/Device/SingleUploadDevice:
  *   post:
  *     summary: Add a single unassigned stock device
  *     tags: [Device Master]
@@ -261,7 +261,7 @@ router.post("/UploadDeviceData", requireStaffPermission(["/portal/inventory/uplo
  *       500:
  *         description: Internal server error
  */
-router.post("/AddStockDevice", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), ctrl.AddStockDevice);
+router.post("/SingleUploadDevice", requireStaffPermission(["/portal/inventory/upload"], "can_add"), checkMenuAccess("Upload Device", "can_add"), ctrl.SingleUploadDevice);
 
 router.post("/UpdateStockDevice",
   requireMenuPermission(["/portal/inventory/upload"], "can_edit"),

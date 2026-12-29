@@ -1,7 +1,7 @@
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { portal_device_master, device_upload_master, sim_master } from "../../models/index.js";
-import { parseFlexibleDate } from "../../utils/portalHelpers.js";
+import { parseFlexibleDate, requireEnv } from "../../utils/portalHelpers.js";
 
 export const updateActivationData = async (imei) => {
   const dev = await portal_device_master.findOne({ where: { imei: String(imei || "").trim() }, raw: true });
@@ -28,23 +28,23 @@ export const simInformationExternal = async (iccid, mode = "v1") => {
 
   let data;
   if (mode === "v1") {
-    const res = await fetch("https://uat.omnicard.co.in/esimV2/client/v1/acute/get-device-details", {
+    const res = await fetch(requireEnv("OMNICARD_DETAILS_URL"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Client_ID: process.env.TAISYS_CLIENT_ID || "THk28DCEYj4VrriJ3XQOq5m9m",
-        Client_Secret: process.env.TAISYS_CLIENT_SECRET || "IY3Aa-Dz9Kl-CqC6W-YNd2O-z93tp",
+        Client_ID: requireEnv("TAISYS_CLIENT_ID"),
+        Client_Secret: requireEnv("TAISYS_CLIENT_SECRET"),
       },
       body: JSON.stringify({ deviceIccid: [iccid] }),
       signal: AbortSignal.timeout(20000),
     });
     data = await res.json();
   } else {
-    const res = await fetch("https://paymelon.in/esim/taisys/ACSMVAL", {
+    const res = await fetch(requireEnv("PAYMELON_URL"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        k1: process.env.PAYMELON_K1 || "6hZygzSAnzEyk7d6ATChseoWcoM0gJ8xMpO3egEwobFIcP5RW4qHw8sZztCzv87M",
+        k1: requireEnv("PAYMELON_K1"),
         k2: iccid,
       }),
       signal: AbortSignal.timeout(20000),
