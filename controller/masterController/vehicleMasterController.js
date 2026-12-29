@@ -48,9 +48,9 @@ export const DeleteVehicleMaster = async (req, res) => {
   }
 };
 
-/* ---------- Vahan RC lookup (paid per hit) ---------- */
+/* ---------- Vahan RC lookup ---------- */
 
-/** Returns the per-lookup price so the UI can show it before payment. */
+/** Tells the UI whether the RC lookup is available. */
 export const GetVahanConfig = async (_req, res) => {
   try {
     return respond(res, vahan.getVahanConfig());
@@ -59,19 +59,10 @@ export const GetVahanConfig = async (_req, res) => {
   }
 };
 
-/** Creates a Razorpay order for one RC lookup (or returns a recent/pending paid lookup free). */
-export const VahanCreateOrder = async (req, res) => {
+/** Fetches RC details mapped to vehicle master fields. */
+export const VahanFetch = async (req, res) => {
   try {
-    return respond(res, await vahan.createLookupOrder(req.body, req.actor));
-  } catch (err) {
-    return ResponseService.error(res, err.message);
-  }
-};
-
-/** Verifies payment and fetches RC details mapped to vehicle master fields. */
-export const VahanVerifyAndFetch = async (req, res) => {
-  try {
-    return respond(res, await vahan.verifyAndFetch(req.body, req.actor));
+    return respond(res, await vahan.fetchRc(req.body ?? {}, req.actor));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

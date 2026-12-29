@@ -1,5 +1,7 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
+import { getDataStarts, later } from "../utils/activationStart.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { formatDuration, fmt } from "../utils/helper.js";
 import { paginateArray } from "../utils/paginationService.js";
@@ -32,6 +34,7 @@ const resolveUserDevices = async (userId, rawDeviceId) => {
     if (!devices.length) {
         return { error: ["No device found", 404] };
     }
+    await fillVehicleNames(devices);
     return { devices };
 };
 
@@ -58,6 +61,7 @@ export const dayWiseDurationReportController = async (req, res) => {
             false
         );
 
+        const startOf = await getDataStarts(devices.map((d) => Number(d.id)));
         const grandTotals = {
             [DURATION_STATUS.RUNNING]: 0,
             [DURATION_STATUS.IDLE]: 0,
@@ -71,7 +75,7 @@ export const dayWiseDurationReportController = async (req, res) => {
             const deviceId = Number(d.id);
             const { totals, totalDistanceKm, hasData, daily } = computeDurations(
                 pointsByDevice[deviceId] ?? [],
-                { fromStr, toStr, includeDaily: true }
+                { fromStr: later(fromStr, startOf(deviceId)), toStr, includeDaily: true }
             );
             if (!hasData) continue;
 

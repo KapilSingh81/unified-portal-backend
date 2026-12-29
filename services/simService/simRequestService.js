@@ -277,7 +277,7 @@ export const generateSimRequest = async (add, actor) => {
     );
 
     await wallet.update(
-      { wallet_balance: round2(Number(wallet.wallet_balance) - netAmount), updated_at: now },
+      { wallet_balance: sequelize.literal(`wallet_balance - ${netAmount}`), updated_at: now },
       { transaction }
     );
 
@@ -514,7 +514,7 @@ export const generateSimRequestLocal = async (add, actor) => {
     );
 
     await wallet.update(
-      { wallet_balance: round2(Number(wallet.wallet_balance) - netAmount), updated_at: now },
+      { wallet_balance: sequelize.literal(`wallet_balance - ${netAmount}`), updated_at: now },
       { transaction }
     );
 
@@ -585,7 +585,7 @@ export const rejectTaisysSimRequest = async (actor, requestId) => {
       const wallet = await user_wallets.findByPk(walletTxn.wallet_id, { transaction });
       if (wallet) {
         await wallet.update(
-          { wallet_balance: round2(Number(wallet.wallet_balance) + Number(walletTxn.amount)), updated_at: now },
+          { wallet_balance: sequelize.literal(`wallet_balance + ${Number(walletTxn.amount)}`), updated_at: now },
           { transaction }
         );
       }

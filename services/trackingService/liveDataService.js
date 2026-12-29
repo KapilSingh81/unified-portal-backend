@@ -1,11 +1,13 @@
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
+import { hideLive, isPlanOver } from "../../utils/devicePlan.js";
+import { ACTIVATION_APPLY, sinceActivation } from "../../utils/activationStart.js";
 import { INACTIVE_GAP_SECONDS, getNowIstStr, isValidCoord } from "../../controller/durationController.js";
 
 /**
  * Live data poller.
  *
- * Every LIVE_DATA_INTERVAL_MS (default 10s) ONE query reads
+ * Every LIVE_DATA_INTERVAL_MS (default 5s) ONE query reads
  *   customer_device + tbl_last_eventdata + tbl_last_status_eventdata
  *   + customer_device_meta_data + customer_device_validity
  * for all devices, builds the live payload per device, and diffs it against
@@ -16,7 +18,7 @@ import { INACTIVE_GAP_SECONDS, getNowIstStr, isValidCoord } from "../../controll
  * are watching.
  */
 
-const INTERVAL_MS = Math.max(2000, Number(process.env.LIVE_DATA_INTERVAL_MS) || 10000);
+const INTERVAL_MS = Math.max(2000, Number(process.env.LIVE_DATA_INTERVAL_MS) || 5000);
 const TOMBSTONE_TTL_MS = 10 * 60 * 1000; // remember removed devices for 10 min
 const BOOT_TIME = Date.now();
 
@@ -67,14 +69,14 @@ const STATUS_LABELS = {
 };
 
 /**
- * Ignition and speed come from tbl_last_status_eventdata (status 1 = on);
- * if a device has no row there, di1 / speed from tbl_last_eventdata are used.
+ * Ignition comes from tbl_last_status_eventdata (status 1 = on), or di1 when a device has no row there.
+ * Speed comes from the last packet: the status table is written only when the status changes, so its speed stays old.
  */
 const ignitionAndSpeed = (r) => {
     const hasStatusRow = r.ls_status !== null && r.ls_status !== undefined;
     return {
         on: hasStatusRow ? Number(r.ls_status) === 1 : Number(r.di1) === 1,
-        speed: num(hasStatusRow ? r.ls_speed : r.speed),
+        speed: num(r.speed ?? r.ls_speed),
     };
 };
 
@@ -158,7 +160,8 @@ SELECT cd.id                                         AS device_id,
        CONVERT(varchar(10), v.next_recharge_date, 120)     AS next_recharge_date,
        CONVERT(varchar(10), v.customer_recharge_date, 120) AS customer_recharge_date,
        CONVERT(varchar(10), v.creation_time, 120)          AS v_creation_time,
-       CONVERT(varchar(10), v.last_update_time, 120)       AS v_last_update_time
+       CONVERT(varchar(10), v.last_update_time, 120)       AS v_last_update_time,
+       act.activated_at, act.activated_odometer
 FROM customer_device cd
 LEFT JOIN tbl_last_eventdata        le ON le.fk_device_id = cd.id
 LEFT JOIN tbl_last_status_eventdata ls ON ls.fk_device_id = cd.id
@@ -179,6 +182,7 @@ OUTER APPLY (
     WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL
     ORDER BY ar.id DESC
 ) fit
+${ACTIVATION_APPLY}
 -- a device is listed only once it has a recharge date (activated/recharged)
 WHERE v.next_recharge_date IS NOT NULL
 ORDER BY vehicle_no ASC, cd.id ASC`;
@@ -187,8 +191,16 @@ const T = (s) => (s ? s.replace(" ", "T") : null); // "yyyy-mm-dd hh:mm:ss" -> "
 const D = (s) => (s ? `${s}T00:00:00` : null);
 const NULL_DATE = "0001-01-01T00:00:00";
 
+/** What is still sent of a device whose plan is over: who it is and its validity, no position or sensors */
+const KEEP_WHEN_OVER = new Set([
+    "device_id", "user_id", "device_uid", "device_imei", "fk_device_type", "fk_vehicle_type", "vehicle_no", "sim_phone_number", "installation_on",
+    "v_id", "current_point_type", "next_recharge_date", "customer_recharge_date", "v_creation_time", "v_last_update_time",
+]);
+
 /** Build the payload (everything except the time-relative StatusDuration) */
-const buildEntry = (r, nowMs, todayStr) => {
+const buildEntry = (row, nowMs, todayStr) => {
+    const planOver = isPlanOver(row.next_recharge_date, todayStr);
+    const r = planOver ? hideLive(row, KEEP_WHEN_OVER) : sinceActivation(row, KEEP_WHEN_OVER);
     const deviceId = Number(r.device_id);
     const activity = classify(r, nowMs);
     const lastTime = isoOrNull(r.last_time);
@@ -199,6 +211,7 @@ const buildEntry = (r, nowMs, todayStr) => {
     const base = {
         ResultCode: 1,
         ResultMessage: null,
+        PlanOver: planOver, // live data is hidden until the device is renewed
         Device: {
             Id: deviceId,
             DeviceUId: r.device_uid || r.device_imei || "",
@@ -328,6 +341,7 @@ const buildEntry = (r, nowMs, todayStr) => {
 
     const { speed } = ignitionAndSpeed(r);
     return {
+        listJson: null, // see listRow
         deviceId,
         userId: r.user_id ? normId(r.user_id) : null,
         base,
@@ -339,11 +353,32 @@ const buildEntry = (r, nowMs, todayStr) => {
     };
 };
 
+/** JSON of only what the live tracking list and map card show (about a quarter of the full payload), made once per change. */
+const listRow = (entry) => {
+    if (entry.listJson) return entry.listJson;
+    const { base } = entry;
+    const { Id, DeviceImei, DeviceUId, VehicleNo, UserId } = base.Device;
+    const e = base.Eventdata;
+    entry.listJson = JSON.stringify({
+        PlanOver: base.PlanOver,
+        Device: { Id, DeviceImei, DeviceUId, VehicleNo, UserId },
+        Eventdata: e && {
+            Timestamp: e.Timestamp, GpsTimestamp: e.GpsTimestamp, GpsStatus: e.GpsStatus, Latitude: e.Latitude, Longitude: e.Longitude,
+            Heading: e.Heading, Speed: e.Speed, Location: e.Location, EPC: e.EPC, EPV: e.EPV, DayDistance: e.DayDistance, SOS: e.SOS, Tamper: e.Tamper,
+        },
+        Peripherial: { ACC: base.Peripherial.ACC, AC: base.Peripherial.AC },
+        ActivityStatus: base.ActivityStatus,
+        StatusSince: entry.statusLabel ? base.StatusSince : null, // the screen counts "Stopped since ..." itself
+        Battery: base.Battery?.status ?? null,
+    });
+    return entry.listJson;
+};
+
 /** Final payload for a client with a fresh StatusDuration */
 const render = (entry, nowMs) => {
     const out = { ...entry.base };
     if (entry.activity === "running") {
-        out.StatusDuration = `Running ${Math.round(entry.speed)} km/h`;
+        out.StatusDuration = `Running ${entry.speed} km/h`;
     } else if (entry.statusLabel && entry.statusSince) {
         out.StatusDuration = `${entry.statusLabel} ${formatSpan((nowMs - strToMs(entry.statusSince)) / 1000)}`;
     }
@@ -363,14 +398,17 @@ const tick = async () => {
         const version = Math.max(Date.now(), currentVersion + 1);
 
         const seen = new Set();
-        for (const r of rows) {
+        for (const [i, r] of rows.entries()) {
+            if (i % 500 === 499) await new Promise(setImmediate); // let other requests run in between
             const next = buildEntry(r, nowMs, todayStr);
             seen.add(next.deviceId);
             const prev = cache.get(next.deviceId);
             if (prev && prev.hash === next.hash) continue;
             next.version = version;
             cache.set(next.deviceId, next);
-            removed.delete(next.deviceId);
+            // Moved to another user: the old one has to be told that it is gone
+            if (prev && prev.userId !== next.userId) removed.set(next.deviceId, { userId: prev.userId, version });
+            else if (!prev) removed.delete(next.deviceId);
         }
 
         for (const [id, entry] of cache) {
@@ -426,14 +464,22 @@ export const makeScopeFilter = (userIds) => {
     return (entry) => !!entry.userId && allowed.has(entry.userId);
 };
 
+/** Every device in scope: the complete payload, without anything left out. */
+export const getLiveData = async ({ userIds = null } = {}) => {
+    await ready;
+    const nowMs = strToMs(getNowIstStr());
+    const devices = [...cache.values()].filter(makeScopeFilter(userIds)).map((entry) => render(entry, nowMs));
+    return { updated_at: lastTickAt, interval_seconds: INTERVAL_MS / 1000, devices };
+};
+
 /**
- * Full snapshot, or only changes after `since` (a version returned earlier).
- * If `since` is too old / from before a restart, a full snapshot is returned (full: true).
+ * Rows for the live list, as JSON strings: all of them, or only those changed after `since` (a version returned earlier).
+ * If `since` is too old / from before a restart, all rows are returned (full: true).
+ * A client applies `removed` (device ids) first, then `rows`.
  */
-export const getLiveData = async ({ userIds = null, since = null } = {}) => {
+export const getLiveChanges = async ({ userIds = null, since = null } = {}) => {
     await ready;
     const inScope = makeScopeFilter(userIds);
-    const nowMs = strToMs(getNowIstStr());
     const sinceNum = Number(since);
     // Removed devices are remembered for TOMBSTONE_TTL_MS, so a delta is only
     // trustworthy inside that window and within this server process.
@@ -443,10 +489,9 @@ export const getLiveData = async ({ userIds = null, since = null } = {}) => {
         sinceNum < BOOT_TIME ||
         currentVersion - sinceNum > TOMBSTONE_TTL_MS;
 
-    const devices = [];
+    const rows = [];
     for (const entry of cache.values()) {
-        if (!inScope(entry)) continue;
-        if (full || entry.version > sinceNum) devices.push(render(entry, nowMs));
+        if (inScope(entry) && (full || entry.version > sinceNum)) rows.push(listRow(entry));
     }
 
     const removedIds = full
@@ -455,15 +500,7 @@ export const getLiveData = async ({ userIds = null, since = null } = {}) => {
               .filter(([, t]) => t.version > sinceNum && inScope(t))
               .map(([id]) => id);
 
-    return {
-        full,
-        version: currentVersion,
-        updated_at: lastTickAt,
-        interval_seconds: INTERVAL_MS / 1000,
-        count: devices.length,
-        devices,
-        removed: removedIds,
-    };
+    return { full, version: currentVersion, updated_at: lastTickAt, interval_seconds: INTERVAL_MS / 1000, rows, removed: removedIds };
 };
 
 /**

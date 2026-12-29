@@ -23,20 +23,12 @@ async function canUseGst(id, transaction) {
   }));
 }
 
-export const addDeviceSubCategory = async ({
-  fk_device_category_id,
-  device_subcategory_name,
-  isState = false,
-  isPlan = false,
-  fk_gst_id = 0,
-  device_price,
-}) => {
+/** Only the name is entered. HSN, rate, State and Plan are saved as NULL. */
+export const addDeviceSubCategory = async ({ fk_device_category_id, device_subcategory_name }) => {
   const name = String(device_subcategory_name || "").trim();
   if (!fk_device_category_id || !name) {
     return { status: 400, message: "fk_device_category_id and device_subcategory_name are required" };
   }
-  if (!(Number(device_price) > 0)) return { status: 400, message: "device_price must be greater than 0" };
-  if (!isState && isPlan) return { status: 409, message: "State is required for Plan !" };
 
   return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.SERIALIZABLE }, async (transaction) => {
     const category = await store_device_category.findOne({
@@ -45,7 +37,6 @@ export const addDeviceSubCategory = async ({
       transaction,
     });
     if (!category) return { status: 404, message: "Product type not found" };
-    if (!(await canUseGst(fk_gst_id, transaction))) return { status: 400, message: "Select an active HSN code" };
 
     const dup = await store_device_subcategory.findOne({
       where: {
@@ -59,10 +50,10 @@ export const addDeviceSubCategory = async ({
     const row = await store_device_subcategory.create({
       fk_device_category_id: Number(fk_device_category_id),
       device_subcategory_name: name,
-      isState: Boolean(isState),
-      isPlan: Boolean(isPlan),
-      fk_gst_id: Number(fk_gst_id || 0),
-      device_price: Number(device_price),
+      isState: null,
+      isPlan: null,
+      fk_gst_id: null,
+      device_price: null,
       created_date: new Date(),
       IsDeleted: 0,
     });
@@ -82,7 +73,7 @@ export const updateDeviceSubCategory = async ({
   if (!pk_device_subcategory_id || !name) {
     return { status: 400, message: "pk_device_subcategory_id and device_subcategory_name are required" };
   }
-  if (!(Number(device_price) > 0)) return { status: 400, message: "device_price must be greater than 0" };
+  if (device_price !== undefined && !(Number(device_price) > 0)) return { status: 400, message: "device_price must be greater than 0" };
 
   return sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.SERIALIZABLE }, async (transaction) => {
     if (fk_gst_id !== undefined && !(await canUseGst(fk_gst_id, transaction))) return { status: 400, message: "Select an active HSN code" };
@@ -99,7 +90,7 @@ export const updateDeviceSubCategory = async ({
       isPlan: isPlan !== undefined ? Boolean(isPlan) : existing.isPlan,
       isState: isState !== undefined ? Boolean(isState) : existing.isState,
       fk_gst_id: fk_gst_id !== undefined ? Number(fk_gst_id) : existing.fk_gst_id,
-      device_price: Number(device_price),
+      device_price: device_price !== undefined ? Number(device_price) : existing.device_price,
       updated_date: new Date(),
     });
     return { status: 200, message: "Device subcategory updated successfully", data: existing };

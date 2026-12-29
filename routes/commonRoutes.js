@@ -53,7 +53,7 @@ commonRouter.get("/roleDDList/:company_id", Auth, roleDDList);
  * @swagger
  * /api/common/moduleDDList:
  *   get:
- *     summary: Module dropdown list (id and name only)
+ *     summary: Active module dropdown list (id and name only), the same modules as on the dashboard
  *     tags: [Common]
  *     security:
  *       - bearerAuth: []

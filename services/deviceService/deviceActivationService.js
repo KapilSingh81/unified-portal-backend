@@ -12,6 +12,7 @@ import {
 } from "../../models/index.js";
 import { resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { saveUploadedAsset, parseFlexibleDate } from "../../utils/portalHelpers.js";
+import { withCommunicationVehicle } from "../communicationService/communicationService.js";
 import { isDigits } from "./deviceMasterService.js";
 
 const UPLOAD_BASE_URL = process.env.UPLOAD_BASE_URL || "/Uploads";
@@ -74,7 +75,8 @@ export const addActivationInfo = async (dto, actor) => {
     }
     const invoiceNo = `ACT/FTM/${year}/${String(seq).padStart(6, "0")}`;
 
-    await sequelize.transaction(async (transaction) => {
+    // Live tracking shows the vehicle number of the communication server
+    const save = () => sequelize.transaction(async (transaction) => {
       const ar = await device_activation_request.create(
         {
           company_id: dev.company_id,
@@ -134,10 +136,11 @@ export const addActivationInfo = async (dto, actor) => {
       );
     });
 
+    await (dto.vehicle_no ? withCommunicationVehicle(dev, dto.vehicle_no, save) : save());
     return { status: 201, message: "Data Saved" };
   }
 
-  await sequelize.transaction(async (transaction) => {
+  const save = () => sequelize.transaction(async (transaction) => {
     await existing.update(
       {
         fk_state_id: dto.fk_state_id ?? existing.fk_state_id,
@@ -182,6 +185,7 @@ export const addActivationInfo = async (dto, actor) => {
     }
   });
 
+  await (dto.vehicle_no ? withCommunicationVehicle(dev, dto.vehicle_no, save) : save());
   return { status: 200, message: "Data Updated" };
 };
 
@@ -336,11 +340,13 @@ export const vehicleArRequestDelete = async (arRequestId, actor) => {
     where: { id: Number(arRequestId), ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }) },
   });
   if (!ar) return { status: 404, message: "Activation request not found" };
-  await sequelize.transaction(async (transaction) => {
+  const device = await portal_device_master.findByPk(ar.fk_device_id, { raw: true });
+  const remove = () => sequelize.transaction(async (transaction) => {
     await device_activation_request_status.destroy({ where: { fk_ar_id: ar.id }, transaction });
     await oem_fitment_certificate_details.destroy({ where: { fk_ar_id: ar.id }, transaction });
     await ar_certificate.destroy({ where: { fk_ar_id: ar.id }, transaction });
     await ar.destroy({ transaction });
   });
+  await (device ? withCommunicationVehicle(device, null, remove) : remove());
   return { status: 200, message: "Activation request deleted" };
 };

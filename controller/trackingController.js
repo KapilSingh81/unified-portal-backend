@@ -4,6 +4,9 @@ import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
+import { addDays, GRACE_DAYS, hideLive, isPlanOver, VALID_TILL_SQL } from "../utils/devicePlan.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
+import { ACTIVATION_APPLY, getDataStarts, later, sinceActivation } from "../utils/activationStart.js";
 import { fmt, formatDuration, getActor, getDistance, getSubtreeIds, toMs } from "../utils/helper.js";
 import { parseCommon } from "./commonController.js";
 import {
@@ -104,6 +107,8 @@ const computeStoppages = (points) => {
     return stoppages;
 };
 
+const KEEP_WHEN_OVER = new Set(["device_id", "vehicle_no", "device_imei", "device_uid", "fk_vehicle_type", "user_id"]);
+
 /**
  * GET /api/tracking/vehicles
  * Clean live tracking list using customer_device + tbl_last_eventdata + customer_device_meta_data
@@ -146,7 +151,9 @@ export const getLiveVehicles = async (req, res) => {
                     CONVERT(varchar(19), le.gps_time_stamp, 120) AS gps_time,
                     md.is_ac_enable,
                     md.is_door_enable,
-                    md.overspeed_limit
+                    md.overspeed_limit,
+                    ${VALID_TILL_SQL} AS valid_till,
+                    act.activated_at, act.activated_odometer
              FROM customer_device cd
              LEFT JOIN tbl_last_eventdata le ON cd.id = le.fk_device_id
              LEFT JOIN customer_device_meta_data md ON cd.id = md.fk_device_id
@@ -158,13 +165,17 @@ export const getLiveVehicles = async (req, res) => {
                  WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL
                  ORDER BY ar.id DESC
              ) fit
+             ${ACTIVATION_APPLY}
              ${whereClause}
              ORDER BY vehicle_no ASC, cd.id ASC`,
             { replacements, type: QueryTypes.SELECT }
         );
 
         const nowStr = getNowIstStr();
-        const vehicles = rows.map((r) => {
+        const vehicles = rows.map((row) => {
+            // Plan over: the vehicle stays in the list (reports and history use it) without its live data
+            const planOver = isPlanOver(row.valid_till, nowStr.slice(0, 10));
+            const r = planOver ? hideLive(row, KEEP_WHEN_OVER) : sinceActivation(row, KEEP_WHEN_OVER);
             const status = classifyLiveStatus(r, nowStr);
             const hasLocation = isValidCoord(r);
             return {
@@ -175,6 +186,7 @@ export const getLiveVehicles = async (req, res) => {
                 vehicle_type: r.fk_vehicle_type ?? null,
                 user_id: r.user_id,
                 status,
+                plan_over: planOver,
                 has_location: hasLocation,
                 latitude: hasLocation ? Number(r.latitude) : null,
                 longitude: hasLocation ? Number(r.longitude) : null,
@@ -223,10 +235,12 @@ export const getLiveVehicleSummary = async (req, res) => {
         if (scope.userIds) where.CentralUserId = { [Op.in]: scope.userIds };
         const device = await customerDeviceModel.findOne({ where, attributes: ["id", "vehicle_no"], raw: true });
         if (!device) return ResponseService.notFound(res, "Device not found");
+        await fillVehicleNames([device]);
 
         const nowStr = getNowIstStr();
         const today = nowStr.slice(0, 10);
-        const fromStr = `${today} 00:00:00`;
+        const startOf = await getDataStarts([deviceId]);
+        const fromStr = later(`${today} 00:00:00`, startOf(deviceId));
         const toStr = `${today} 23:59:59`;
 
         const points = await tableEventDataLogModel.findAll({
@@ -277,26 +291,32 @@ export const getLiveAlerts = async (req, res) => {
             return ResponseService.success(res, "Success", []);
         }
 
-        const filters = ["(le.sos = 1 OR le.tampor = 1 OR (md.overspeed_limit > 0 AND le.speed > md.overspeed_limit))"];
-        const replacements = {};
+        const filters = [
+            "(le.sos = 1 OR le.tampor = 1 OR (md.overspeed_limit > 0 AND le.speed > md.overspeed_limit))",
+            `ISNULL(${VALID_TILL_SQL}, '9999-12-31') >= :planLimit`, // no live alerts once the plan is over
+        ];
+        filters.push("CONVERT(varchar(19), le.time_stamp, 120) >= act.activated_at"); // nothing from before the activation
+        const replacements = { planLimit: addDays(getNowIstStr().slice(0, 10), -GRACE_DAYS) };
         if (scope.userIds) {
             filters.push("cd.CentralUserId IN (:userIds)");
             replacements.userIds = scope.userIds;
         }
 
         const rows = await sequelize.query(
-            `SELECT TOP (50) cd.id AS device_id, cd.vehicle_no,
+            `SELECT TOP (50) cd.id, cd.id AS device_id, cd.vehicle_no,
                     le.latitude, le.longitude, le.location, le.speed,
                     le.sos, le.tampor, md.overspeed_limit,
                     CONVERT(varchar(19), le.time_stamp, 120) AS time
              FROM customer_device cd
              INNER JOIN tbl_last_eventdata le ON cd.id = le.fk_device_id
              LEFT JOIN customer_device_meta_data md ON cd.id = md.fk_device_id
+             ${ACTIVATION_APPLY}
              WHERE ${filters.join(" AND ")}
              ORDER BY le.time_stamp DESC`,
             { replacements, type: QueryTypes.SELECT }
         );
 
+        await fillVehicleNames(rows);
         const alerts = rows.map((r) => {
             let alertType = "Overspeed";
             if (Number(r.sos) === 1) alertType = "SOS Panic Alert";
@@ -353,7 +373,9 @@ export const getHistoryPlayback = async (req, res) => {
             raw: true,
         });
         if (!device) return ResponseService.notFound(res, "No device found");
+        await fillVehicleNames([device]);
 
+        const startStr = later(fromStr, (await getDataStarts([deviceId]))(deviceId)); // no data from before the activation
         const rows = await tableEventDataLogModel.findAll({
             attributes: [
                 "latitude",
@@ -369,7 +391,7 @@ export const getHistoryPlayback = async (req, res) => {
             where: {
                 fk_device_id: deviceId,
                 time_stamp: {
-                    [Op.gte]: literal(`CONVERT(datetime, '${fromStr}.000', 121)`),
+                    [Op.gte]: literal(`CONVERT(datetime, '${startStr}.000', 121)`),
                     [Op.lte]: literal(`CONVERT(datetime, '${toStr}.997', 121)`),
                 },
             },
@@ -378,7 +400,7 @@ export const getHistoryPlayback = async (req, res) => {
         });
 
         // 1. Exact report calculations (100% consistent with Duration, Distance, Idle & Trip Reports)
-        const { totals, totalDistanceKm } = computeDurations(rows, { fromStr, toStr });
+        const { totals, totalDistanceKm } = computeDurations(rows, { fromStr: startStr, toStr });
         const tripResult = computeTrips(rows, 0, { offset: 0, limit: 1000 });
         const stoppages = computeStoppages(rows);
         const idleResult = computeIdle(rows, 0, { offset: 0, limit: 1000 });

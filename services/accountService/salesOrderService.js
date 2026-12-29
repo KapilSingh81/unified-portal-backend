@@ -1,3 +1,4 @@
+import { communicationDeviceName, withCommunicationDevices } from "../communicationService/communicationService.js";
 import { Op, QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import {
@@ -259,7 +260,11 @@ export const salesDeviceUpload = async (fileBuffer, uploadId, actor) => {
 
   const now = new Date();
   let inserted = 0;
-  await sequelize.transaction(async (transaction) => {
+  const devices = dataRows
+    .filter((r) => [0, 1, 2].every((i) => String(r[i] ?? "").trim()))
+    .map((r) => ({ imei: String(r[1]).trim(), sim_no: String(r[2]).trim().slice(0, 20) }));
+  const device_name = devices.length ? await communicationDeviceName({ productId: order.fk_product_id }) : null;
+  await withCommunicationDevices(devices.map((d) => ({ ...d, device_name })), () => sequelize.transaction(async (transaction) => {
     for (const r of dataRows) {
       const uid = String(r[0] ?? "").trim();
       const imei = String(r[1] ?? "").trim();
@@ -302,7 +307,7 @@ export const salesDeviceUpload = async (fileBuffer, uploadId, actor) => {
       );
       inserted++;
     }
-  });
+  }));
 
   return { status: 201, message: `${inserted} devices uploaded successfully`, data: { inserted } };
 };

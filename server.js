@@ -25,6 +25,7 @@ import paymentRouter from "./routes/paymentOrderRouter.js";
 import reportsRoutes from "./routes/reportsRoutes.js";
 import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
 import trackingRoutes from "./routes/trackingRoutes.js";
+import notificationRouter from "./routes/notificationRoutes.js";
 import portalRouter from "./routes/portalRoutes.js";
 import { MyMenus } from "./controller/portelMenuContoller.js";
 import Auth from "./middleware/auth.js";
@@ -79,6 +80,7 @@ app.use('/api/payment', paymentRouter);
 app.use('/api/report', reportsRoutes);
 app.use('/api/reportMaster',reportMasterRoutes )
 app.use('/api/tracking', trackingRoutes);
+app.use('/api/notification', notificationRouter);
 /**
  * @swagger
  * /api/my-menus:

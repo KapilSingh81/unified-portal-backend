@@ -1,14 +1,16 @@
+import { getDataStarts } from "../utils/activationStart.js";
 import { literal, Op } from "sequelize";
 import { companyModel } from "../models/companyModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
-import { moduleModel } from "../models/moudleModel.js";
 import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
 import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
+import { activeModules } from "../utils/moduleAccess.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
 export const companyDDList = async (req, res) => {
@@ -55,13 +57,10 @@ export const roleDDList = async (req, res) => {
     }
 };
 
+/** The same modules as on the dashboard. */
 export const moduleDDList = async (req, res) => {
     try {
-        const modules = await moduleModel.findAll({
-            where: { is_deleted: false, status: true },
-            order: [['name', 'ASC']],
-            attributes: ['id', 'name'],
-        });
+        const modules = (await activeModules()).map(({ id, name }) => ({ id, name }));
         return ResponseService.success(res, 'Success', modules);
     } catch (error) {
         console.error(error.message);
@@ -171,7 +170,7 @@ export const customerDeviceDDLList = async (req, res) => {
             raw: true,
         });
 
-        return ResponseService.success(res, 'Success', devices);
+        return ResponseService.success(res, 'Success', await fillVehicleNames(devices));
     } catch (error) {
         const dbMessages = error.original?.errors?.map((e) => e.message);
         console.error('customerDeviceDDLList error:', dbMessages ?? error.message);
@@ -282,7 +281,7 @@ export const parseDeviceIds = (deviceId) => {
     return ids;
 };
 
-// ---- Fetch raw points, grouped by device ----
+// ---- Fetch raw points since activation, grouped by device ----
 export const fetchPointsByDevice = async (deviceIds, fromStr, toStr, withLocation) => {
     const rows = await tableEventDataLogModel.findAll({
         attributes: [
@@ -308,8 +307,10 @@ export const fetchPointsByDevice = async (deviceIds, fromStr, toStr, withLocatio
         raw: true,
     });
 
+    const startOf = await getDataStarts(deviceIds);
     const byDevice = {};
     for (const r of rows) {
+        if (r.time < startOf(r.fk_device_id)) continue; // before the device was activated
         (byDevice[Number(r.fk_device_id)] ??= []).push(r);
     }
     return byDevice;

@@ -16,6 +16,8 @@ package-lock.json
 .vscode/
 /uploads
 /database
+logs
+sql
 
 # IDEs and editors
 .idea/
@@ -48,3 +50,8 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+
+# Firebase service account (private key, never commit)
+/config/firebase-service-account.json
+*firebase-adminsdk*.json

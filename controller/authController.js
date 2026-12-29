@@ -7,6 +7,9 @@ import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import { revokedTokenModel } from "../models/revokedTokenModel.js";
 import ResponseService from "../utils/httpService.js";
+import { isUuid } from "../utils/validate.js";
+import { closeSession, DEVICE_LIMIT_MESSAGE, deviceLimitError, openSession } from "../services/authService/sessionService.js";
+import { isValidFcmToken, registerFcmToken, removeSessionFcmToken } from "../services/notificationService/fcmService.js";
 
 export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -15,13 +18,22 @@ const LOGIN_TYPES = ['web', 'mobile'];
 
 export const login = async (req, res) => {
     try {
-        const { username, password, type } = req.body;
+        const { username, password, type, device_id, device_name, logout_device_id } = req.body;
         if (!username || !password) {
             return ResponseService.badRequest(res, 'Username and password are required');
         }
         // Optional, so an app version that does not send it yet can still log in
         if (type != null && !LOGIN_TYPES.includes(type)) {
             return ResponseService.badRequest(res, 'type must be web or mobile');
+        }
+        // Notifications and the device limit are only for the mobile app: a web login ignores fcm_token.
+        // Empty when the user has not allowed notifications on the phone
+        const fcm_token = type === 'web' ? null : req.body.fcm_token;
+        if (fcm_token && !isValidFcmToken(fcm_token)) {
+            return ResponseService.badRequest(res, 'Invalid fcm_token');
+        }
+        if (logout_device_id && !isUuid(logout_device_id)) {
+            return ResponseService.badRequest(res, 'Invalid logout_device_id');
         }
 
         const isUser = await userModel.findOne({
@@ -50,11 +62,33 @@ export const login = async (req, res) => {
             },
         );
 
+        const expiresAt = new Date(jwt.decode(token).exp * 1000);
+        if (type === 'mobile' || fcm_token) {
+            const devices = await openSession({
+                userId: isUser.id, jwtToken: token, expiresAt, fcmToken: fcm_token,
+                deviceId: device_id, deviceName: device_name, logoutDeviceId: logout_device_id,
+            });
+            if (devices) return ResponseService.error(res, DEVICE_LIMIT_MESSAGE, deviceLimitError(devices), 409);
+        }
+
+        // A notification problem must not stop the login; the app can retry on /api/notification/fcm-token
+        let fcmRegistered = false;
+        if (fcm_token) {
+            try {
+                await registerFcmToken({
+                    userId: isUser.id, fcmToken: fcm_token, jwtToken: token, expiresAt,
+                });
+                fcmRegistered = true;
+            } catch (err) {
+                console.error('FCM token not saved:', err.message);
+            }
+        }
+
         const user = isUser.toJSON();
         delete user.password;
         delete user.role_id;
         delete user.company_id;
-        return ResponseService.success(res, 'Login successfully', { user, token, is_subchild_create: !!isUser.is_subchild_create });
+        return ResponseService.success(res, 'Login successfully', { user, token, is_subchild_create: !!isUser.is_subchild_create, ...(fcm_token && { fcm_registered: fcmRegistered }) });
     } catch (err) {
         console.error(err.message);
         return ResponseService.error(res, err.message);
@@ -66,6 +100,8 @@ export const logout = async (req, res) => {
     try {
         const token = req.headers.authorization?.split(' ')[1];
         if (!token) return ResponseService.badRequest(res, 'Token is required');
+        await removeSessionFcmToken(token);
+        await closeSession(token);
         const decoded = jwt.decode(token);
         const expiresAt = decoded?.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 24 * 60 * 60 * 1000);
         await revokedTokenModel.findOrCreate({

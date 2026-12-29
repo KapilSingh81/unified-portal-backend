@@ -169,7 +169,7 @@ trackingRoutes.post("/history", Auth, getHistoryPlayback);
  * @swagger
  * /api/tracking/live:
  *   get:
- *     summary: Live tracking for the logged-in user, or a selected sub-user (refreshed by the backend every 10s)
+ *     summary: Live tracking for the logged-in user, or a selected sub-user (refreshed by the backend every 5s)
  *     description: |
  *       Vehicles come from customer_device + tbl_last_eventdata + tbl_last_status_eventdata +
  *       customer_device_meta_data + customer_device_validity.
@@ -200,7 +200,7 @@ trackingRoutes.get("/live", Auth, getLiveDataApi);
  * @swagger
  * /api/tracking/live/stream:
  *   get:
- *     summary: Live tracking stream (Server-Sent Events) - pushes the vehicle list after every backend refresh (10s)
+ *     summary: Live tracking stream (Server-Sent Events) - pushes the vehicle list after every backend refresh (5s)
  *     description: |
  *       Same data and same `userId` rule as GET /api/tracking/live. The connection stays open and sends
  *       `event: live` with the full list on connect and after every refresh, so the frontend needs no
@@ -215,6 +215,14 @@ trackingRoutes.get("/live", Auth, getLiveDataApi);
  *           type: string
  *           format: uuid
  *         description: selected sub-user (omit for the logged-in user)
+ *       - in: query
+ *         name: changes
+ *         schema:
+ *           type: string
+ *           enum: ["1"]
+ *         description: |
+ *           1 = every vehicle once (full true), then only changed ones with the fields the live screen shows:
+ *           { full, updated_at, interval_seconds, vehicles, removed (device ids, apply first) }
  *     responses:
  *       200:
  *         description: "text/event-stream; each event data = { updated_at, interval_seconds, selected_user, vehicle_count, status_counts, vehicles }"

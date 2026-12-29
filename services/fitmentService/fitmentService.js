@@ -1,10 +1,14 @@
-import { Op } from "sequelize";
+import { Op, QueryTypes } from "sequelize";
+import { sequelize } from "../../config/db.config.js";
 import { isUuid } from "../../utils/validate.js";
 import { device_activation_request, portal_device_master } from "../../models/index.js";
 import { user_profile } from "../../models/account/userProfileModel.js";
 import { getLiveData } from "../trackingService/liveDataService.js";
 import { customerDeviceValidityModel } from "../../models/customerDeviceValidityModel.js";
 import { asFitmentOwner, resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
+import { markActivated } from "../../utils/activationStart.js";
+import { getNowIstStr } from "../../controller/durationController.js";
+import { getActivationPlan } from "../accountService/renewalService.js";
 import * as activation from "../deviceService/deviceActivationService.js";
 import { findCustomerVehicle } from "../masterService/vehicleMasterService.js";
 
@@ -152,90 +156,40 @@ export async function change(action, body, actor) {
     status: () => activation.updateArRequestStatus(dto),
     certificate: () => activation.vehicleCertificateUpload(dto),
     delete: () => activation.vehicleArRequestDelete(id, actor),
-    activate: () => saveValidity(device, body, POINT_TYPE.ACTIVATION),
-    recharge: () => saveValidity(device, body, POINT_TYPE.RECHARGE),
+    activate: () => activate(device),
+    activationPlan: async () => {
+      const plan = await getActivationPlan(device);
+      return { status: 200, message: plan.error ?? "Ordered plan", data: plan };
+    },
   }[action]();
 }
 
-/** customer_device_validity.current_point_type values. */
-export const POINT_TYPE = { ACTIVATION: 1, RECHARGE: 2 };
-
-/** Recharge periods in months; CUSTOM takes `to_date` from the request. */
-const RECHARGE_PERIODS = { MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 };
-const MAX_CUSTOM_YEARS = 5;
-
-/** Local calendar date as YYYY-MM-DD. */
-const ymd = (date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-/** DATEONLY values may come back as a string or as a Date at UTC midnight. */
-const toYmd = (value) => {
-  if (!value) return null;
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
-};
-
-const parseYmd = (value) => {
-  const [y, m, d] = String(value).split("-").map(Number);
-  return new Date(y, m - 1, d);
-};
-
-/** Adds months, clamping to the month's last day (31 Jan + 1 month = 28/29 Feb). */
-const addMonths = (from, months) => {
-  const date = parseYmd(from);
-  const day = date.getDate();
-  date.setDate(1);
-  date.setMonth(date.getMonth() + months);
-  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  date.setDate(Math.min(day, lastDay));
-  return ymd(date);
-};
-
-const daysBetween = (from, to) => Math.round((parseYmd(to) - parseYmd(from)) / 86400000);
+const ACTIVATION = 1; // customer_device_validity.current_point_type; a renewal saves 2
 
 /**
- * Activates or recharges the device's validity in customer_device_validity.
- * Activation: the device has no validity date yet; starts today.
- * Recharge: the device has a validity date; starts at that date while it is still running, otherwise today.
+ * First activation of a device, once in its life: it starts today, for the plan the customer ordered, and live tracking
+ * shows the device from then on. Later validity comes only from the customer's renewal (renewalService).
  */
-async function saveValidity(device, body, pointType) {
-  const today = ymd(new Date());
-  const current = await customerDeviceValidityModel.findOne({
-    where: { fk_device_id: device.device_id }, order: [["id", "DESC"]],
+async function activate(device) {
+  const { error, valid_from: fromDate, valid_to: toDate } = await getActivationPlan(device);
+  if (error) return { status: 400, message: error };
+
+  const saved = await sequelize.transaction(async (transaction) => {
+    // Locks the device, so two clicks (or a renewal at the same moment) cannot both save
+    await sequelize.query("SELECT device_id FROM portal_device_master WITH (UPDLOCK, ROWLOCK) WHERE device_id = :id",
+      { replacements: { id: device.device_id }, type: QueryTypes.SELECT, transaction });
+    const current = await customerDeviceValidityModel.findOne({ where: { fk_device_id: device.device_id }, order: [["id", "DESC"]], transaction });
+    if (current?.next_recharge_date) return false;
+    const values = { current_point_type: ACTIVATION, next_recharge_date: toDate, customer_recharge_date: fromDate, last_update_time: fromDate };
+    if (current) await current.update(values, { transaction });
+    else await customerDeviceValidityModel.create({ ...values, fk_device_id: device.device_id, creation_time: fromDate }, { transaction });
+    await markActivated([device.device_id], getNowIstStr(), transaction);
+    return true;
   });
-  const currentTill = toYmd(current?.next_recharge_date);
-  const isActivation = pointType === POINT_TYPE.ACTIVATION;
-  if (isActivation && currentTill) return { status: 409, message: "Device is already activated. Use Recharge Now." };
-  if (!isActivation && !currentTill) return { status: 400, message: "Device is not activated yet. Use Activate Now." };
-  const fromDate = currentTill && currentTill > today ? currentTill : today;
-
-  const period = String(body.period ?? "").toUpperCase();
-  let toDate;
-  if (period === "CUSTOM") {
-    toDate = toYmd(body.to_date);
-    if (!toDate || !/^\d{4}-\d{2}-\d{2}$/.test(toDate) || Number.isNaN(parseYmd(toDate).getTime())) {
-      return { status: 400, message: "Select a valid To Date" };
-    }
-    if (toDate <= fromDate) return { status: 400, message: "To Date must be after From Date" };
-    if (toDate > addMonths(fromDate, MAX_CUSTOM_YEARS * 12)) {
-      return { status: 400, message: `To Date cannot be more than ${MAX_CUSTOM_YEARS} years after From Date` };
-    }
-  } else if (RECHARGE_PERIODS[period]) {
-    toDate = addMonths(fromDate, RECHARGE_PERIODS[period]);
-  } else {
-    return { status: 400, message: "Select a recharge period" };
-  }
-
-  const values = {
-    current_point_type: pointType, next_recharge_date: toDate, customer_recharge_date: today, last_update_time: today,
-  };
-  if (current) {
-    await current.update(values);
-  } else {
-    await customerDeviceValidityModel.create({ ...values, fk_device_id: device.device_id, creation_time: today });
-  }
+  if (!saved) return { status: 409, message: "Device is already activated. The customer can renew it in Device Orders." };
   return {
     status: 200,
-    message: `${isActivation ? "Activated" : "Recharged"} till ${toDate.split("-").reverse().join("/")}`,
-    data: { from_date: fromDate, to_date: toDate, validity_days: daysBetween(today, toDate) },
+    message: `Activated till ${toDate.split("-").reverse().join("/")}`,
+    data: { from_date: fromDate, to_date: toDate },
   };
 }

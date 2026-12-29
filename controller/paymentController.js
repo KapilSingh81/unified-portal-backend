@@ -12,7 +12,7 @@ import ResponseService from "../utils/httpService.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { canSubscribe, roleTypeOf, USER_TYPES } from "../utils/userType.js";
 import { getLiveSummary } from "../services/trackingService/liveDataService.js";
-import { getInheritedModules, isFixedSidebarModule } from "../utils/moduleAccess.js";
+import { getInheritedModules, activeModules, isFixedSidebarModule } from "../utils/moduleAccess.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 
@@ -41,31 +41,32 @@ const safeScalar = async (sql, replacements = {}, fallback = 0) => {
 
 /**
  * Device order requests, scoped like the Order screen: admin sees the company, others the orders they
- * raised or received. Status: 1 pending, 2 processing, 3 dispatched, 4 rejected; 2 and 3 count as approved.
+ * raised or received (Account section, account_device_request).
  */
 const loadOrders = async ({ userId, companyId, isAdmin, isSuperAdmin }) => {
     const filters = ['1 = 1'];
     if (!isSuperAdmin) filters.push('ur.company_id = :companyId');
-    if (!isAdmin) filters.push('(ur.parent_id = :userId OR ur.created_by = :userId)');
+    if (!isAdmin) filters.push('(ur.seller_id = :userId OR ur.buyer_id = :userId)');
     const where = filters.join(' AND ');
 
     const statusRows = await safeQuery(
-        `SELECT ur.request_status AS status, COUNT(*) AS orders, SUM(ur.request_qty) AS devices
-         FROM user_request ur WHERE ${where} GROUP BY ur.request_status`,
+        `SELECT ur.status, COUNT(*) AS orders, SUM(ur.quantity) AS devices
+         FROM account_device_request ur WHERE ${where} GROUP BY ur.status`,
         { userId, companyId }
     );
 
     const count = (...statuses) => statusRows
-        .filter((row) => !statuses.length || statuses.includes(Number(row.status)))
+        .filter((row) => !statuses.length || statuses.includes(row.status))
         .reduce((sum, row) => ({
             orders: sum.orders + Number(row.orders || 0),
             devices: sum.devices + Number(row.devices || 0),
         }), { orders: 0, devices: 0 });
     return {
         total: count(),
-        pending: count(1),
-        approved: count(2, 3),
-        rejected: count(4),
+        pending: count('PENDING'),
+        accepted: count('ACCEPTED', 'PARTIAL'),
+        dispatched: count('DISPATCHED', 'CLOSED'),
+        rejected: count('REJECTED', 'CANCELLED'),
     };
 };
 
@@ -131,13 +132,7 @@ const Dashboard = async (req, res) => {
         const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
         const subscriber = canSubscribe(role);
 
-        const allActiveModules = await moduleModel.findAll({
-            where: { is_deleted: false, status: true },
-            attributes: ['id', 'name', 'url', 'icon'],
-            order: [['name', 'ASC']],
-            raw: true,
-        });
-        const modules = allActiveModules.filter((m) => !isFixedSidebarModule(m));
+        const modules = await activeModules();
         const moduleIds = modules.map((m) => m.id);
 
         const allMenus = moduleIds.length
@@ -741,7 +736,7 @@ const DashboardOverview = async (req, res) => {
             }));
 
             pendingOrderRequests = await safeScalar(
-                `SELECT COUNT(*) FROM user_request WHERE request_status = 1 ${isSuperAdmin ? '' : 'AND company_id = :companyId'}`,
+                `SELECT COUNT(*) FROM account_device_request WHERE status = 'PENDING' ${isSuperAdmin ? '' : 'AND company_id = :companyId'}`,
                 { companyId }
             );
 
