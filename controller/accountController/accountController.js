@@ -1,6 +1,7 @@
 import ResponseService from "../../utils/httpService.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as shipping from "../../services/accountService/shippingAddressService.js";
+import * as renewals from "../../services/accountService/renewalService.js";
 import * as svc from "../../services/accountService/accountService.js";
 
 const handle = (run) => async (req, res) => {
@@ -39,4 +40,9 @@ export const DeleteShippingAddress = handle((req) => shipping.deleteShippingAddr
 export const AcceptRequest = handle((req) => svc.acceptRequest(body(req), req.actor));
 export const DispatchRequest = handle((req) => svc.dispatchRequest(body(req), req.actor));
 export const RejectRequest = handle((req) => svc.rejectRequest(body(req), req.actor));
+export const RenewDevices = handle((req) => renewals.getRenewDevices(req.actor));
+export const RenewOptions = handle((req) => renewals.getRenewOptions(body(req), req.actor));
+export const Renew = handle((req) => renewals.renew(body(req), req.actor));
+export const Renewals = handle((req) => renewals.getRenewals(req.query, req.actor));
+export const RenewalDevices = handle((req) => renewals.getRenewalDevices(req.query, req.actor));
 export const CancelRequest = handle((req) => svc.cancelRequest(body(req), req.actor));

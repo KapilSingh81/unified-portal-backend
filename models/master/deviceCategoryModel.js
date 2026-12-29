@@ -24,10 +24,10 @@ export const store_device_subcategory = sequelize.define(
     updated_date: { type: DataTypes.DATE, allowNull: true },
     deleted_date: { type: DataTypes.DATE, allowNull: true },
     IsDeleted: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
-    isState: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
-    isPlan: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
-    fk_gst_id: { type: DataTypes.BIGINT, allowNull: false },
-    device_price: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
+    isState: { type: DataTypes.BOOLEAN, allowNull: true },
+    isPlan: { type: DataTypes.BOOLEAN, allowNull: true },
+    fk_gst_id: { type: DataTypes.BIGINT, allowNull: true },
+    device_price: { type: DataTypes.DECIMAL(18, 2), allowNull: true },
   },
   { tableName: "store_device_subcategory", freezeTableName: true, timestamps: false }
 );

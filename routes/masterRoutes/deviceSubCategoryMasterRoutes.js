@@ -53,7 +53,7 @@ router.post("/GetDeviceSubCategoryList", ctrl.GetDeviceSubCategoryList);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [fk_device_category_id, device_subcategory_name, device_price]
+ *             required: [fk_device_category_id, device_subcategory_name]
  *             properties:
  *               fk_device_category_id:
  *                 type: integer
@@ -61,25 +61,13 @@ router.post("/GetDeviceSubCategoryList", ctrl.GetDeviceSubCategoryList);
  *               device_subcategory_name:
  *                 type: string
  *                 example: 4G AIS-140
- *               isState:
- *                 type: boolean
- *                 example: true
- *               isPlan:
- *                 type: boolean
- *                 example: true
- *               fk_gst_id:
- *                 type: integer
- *                 example: 1
- *               device_price:
- *                 type: number
- *                 example: 2500
  *     responses:
  *       201:
  *         description: Device subcategory added successfully
  *       400:
- *         description: Missing required fields or invalid device_price
+ *         description: Missing required fields
  *       409:
- *         description: Device subcategory already exists or State is required for Plan
+ *         description: Device subcategory already exists
  */
 router.post("/AddDeviceSubCategoryData", ctrl.AddDeviceSubCategoryData);
 
@@ -87,7 +75,7 @@ router.post("/AddDeviceSubCategoryData", ctrl.AddDeviceSubCategoryData);
  * @swagger
  * /api/DeviceSubCategory/UpdateDeviceSubCategoryData:
  *   post:
- *     summary: Update an existing device subcategory
+ *     summary: Update an existing device subcategory (fields not sent keep their value)
  *     tags: [Device SubCategory Master]
  *     security:
  *       - bearerAuth: []
@@ -97,7 +85,7 @@ router.post("/AddDeviceSubCategoryData", ctrl.AddDeviceSubCategoryData);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [pk_device_subcategory_id, device_subcategory_name, device_price]
+ *             required: [pk_device_subcategory_id, device_subcategory_name]
  *             properties:
  *               pk_device_subcategory_id:
  *                 type: integer

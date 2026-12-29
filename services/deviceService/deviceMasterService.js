@@ -9,6 +9,7 @@ import {
 } from "../../models/index.js";
 import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middleware/portalAuth.js";
 import { parseExcelRows } from "../../utils/portalHelpers.js";
+import { communicationDeviceName, withCommunicationDevices } from "../communicationService/communicationService.js";
 import { updateSimDetailsByIccid } from "../../utils/taisysClient.js";
 
 /** Whose stock a new device goes to: Staff always adds to its Manufacturer's stock. */
@@ -82,9 +83,16 @@ export async function changeStockDevice(input, actor, options = null) {
     const changes = fields
       ? { ...fields, ...options, updated_by: actor.userId, updated_date: now }
       : { is_deleted: true, is_active: false, deleted_by: actor.userId, updated_date: now };
-    const [updated] = await portal_device_master.update(changes, {
+    const update = () => portal_device_master.update(changes, {
       where: { ...scope, user_id: device.user_id, updated_date: device.updated_date }, transaction,
     });
+    const newImei = fields && fields.imei !== device.imei;
+    const [updated] = newImei
+      ? await withCommunicationDevices([{
+          imei: fields.imei, sim_no: fields.iccid,
+          device_name: await communicationDeviceName({ modelId: options.fk_device_model_id, productId: options.fk_device_type_id }),
+        }], update)
+      : await update();
     if (updated !== 1) return unavailable;
 
     if (fields) {
@@ -159,7 +167,8 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   const ownerUserId = stockOwnerId(actor, dto.user_id);
   const now = new Date();
 
-  const device = await sequelize.transaction(async (transaction) => {
+  const device_name = await communicationDeviceName({ modelId: dto.fk_device_model_id, productId: dto.fk_device_type_id });
+  const device = await withCommunicationDevices([{ imei, device_name, sim_no: iccid }], () => sequelize.transaction(async (transaction) => {
     const dev = await portal_device_master.create(
       {
         uid,
@@ -214,7 +223,7 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
     );
 
     return dev;
-  });
+  }));
 
   try {
     await updateSimDetailsByIccid(iccid);
@@ -298,7 +307,9 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
   }
 
   const now = new Date();
-  const createdDevices = await sequelize.transaction(async (transaction) => {
+  const device_name = await communicationDeviceName({ modelId: params.fk_model_id, productId: params.fk_device_type_id });
+  const onServer = validRows.map(({ imei, iccid }) => ({ imei, device_name, sim_no: iccid }));
+  const createdDevices = await withCommunicationDevices(onServer, () => sequelize.transaction(async (transaction) => {
     const list = [];
     for (const item of validRows) {
       const dev = await portal_device_master.create(
@@ -354,14 +365,13 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
       list.push(dev);
     }
     return list;
-  });
+  }));
 
   return {
     status: 201,
     message: `Inserted ${createdDevices.length} records`,
     data: {
       insertedCount: createdDevices.length,
-      // Saved excel rows: the frontend registers these IMEIs on the communication server.
       devices: createdDevices.map((d) => ({
         device_id: d.device_id,
         uid: d.uid,

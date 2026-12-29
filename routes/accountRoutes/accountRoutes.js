@@ -496,4 +496,101 @@ router.post("/RejectRequest", ctrl.RejectRequest);
  */
 router.post("/CancelRequest", ctrl.CancelRequest);
 
+/**
+ * @swagger
+ * /api/Account/RenewDevices:
+ *   get:
+ *     summary: "Customer: own devices with the last day of their plan"
+ *     tags: [Account]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: Success }
+ *       400: { description: Invalid input }
+ *       403: { description: Not allowed for this role }
+ */
+router.get("/RenewDevices", ctrl.RenewDevices);
+
+/**
+ * @swagger
+ * /api/Account/RenewOptions:
+ *   post:
+ *     summary: "Customer: every running plan for the chosen devices, with the new last days and the bill"
+ *     tags: [Account]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               device_ids: { type: array, items: { type: integer } }
+ *     responses:
+ *       200: { description: Success }
+ *       400: { description: Invalid input }
+ *       403: { description: Not allowed for this role }
+ */
+router.post("/RenewOptions", ctrl.RenewOptions);
+
+/**
+ * @swagger
+ * /api/Account/Renew:
+ *   post:
+ *     summary: "Customer: renew devices. Points are taken and the new validity starts at once"
+ *     tags: [Account]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               plan_id: { type: integer }
+ *               expected_total: { type: number }
+ *               devices: { type: array, items: { type: object, properties: { device_id: { type: integer }, valid_to: { type: string, format: date } } } }
+ *     responses:
+ *       200: { description: Success }
+ *       400: { description: Invalid input }
+ *       403: { description: Not allowed for this role }
+ */
+router.post("/Renew", ctrl.Renew);
+
+/**
+ * @swagger
+ * /api/Account/Renewals:
+ *   get:
+ *     summary: "Renewals: mine (side = sent) or those of my customers (side = received)"
+ *     tags: [Account]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: query, name: side, schema: { type: string } }
+ *       - { in: query, name: page, schema: { type: integer } }
+ *       - { in: query, name: limit, schema: { type: integer } }
+ *     responses:
+ *       200: { description: Success }
+ *       400: { description: Invalid input }
+ *       403: { description: Not allowed for this role }
+ */
+router.get("/Renewals", ctrl.Renewals);
+
+/**
+ * @swagger
+ * /api/Account/RenewalDevices:
+ *   get:
+ *     summary: "Devices of one renewal"
+ *     tags: [Account]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: query, name: id, schema: { type: string } }
+ *     responses:
+ *       200: { description: Success }
+ *       400: { description: Invalid input }
+ *       403: { description: Not allowed for this role }
+ */
+router.get("/RenewalDevices", ctrl.RenewalDevices);
+
 export default router;

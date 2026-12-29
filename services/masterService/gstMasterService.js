@@ -2,13 +2,28 @@ import { Op, Transaction } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { Master_GST, store_device_subcategory } from "../../models/index.js";
 
-export const getGstList = async () => Master_GST.findAll({ where: { IsDeleted: false }, raw: true });
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * Tax percents of a slab. CGST + SGST decide the rate when they are filled; otherwise the IGST does, half as CGST and half as SGST.
+ * So an order pays the same total inside the seller's state (cgst + sgst) and to another state (igst).
+ */
+export const gstSplit = ({ CGST, SGST, IGST }) => {
+  const [cgst, sgst, igst] = [CGST, SGST, IGST].map((v) => Number(v || 0));
+  if (cgst + sgst > 0) return { cgst, sgst, igst: round2(cgst + sgst) };
+  const half = round2(igst / 2);
+  return { cgst: half, sgst: round2(igst - half), igst };
+};
+
+export const getGstList = async () =>
+  (await Master_GST.findAll({ where: { IsDeleted: false }, raw: true })).map((row) => ({ ...row, IGST: gstSplit(row).igst }));
 
 export const createGst = async ({ GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE }) => {
   const hsn = String(HSN_CODE || "").trim();
   if (!GST_NAME || !hsn) return { status: 400, message: "GST_NAME and HSN_CODE are required" };
 
-  const dup = await Master_GST.findOne({ where: { IsDeleted: false, HSN_CODE: hsn, IGST: Number(IGST || 0) } });
+  const { igst } = gstSplit({ CGST, SGST, IGST });
+  const dup = await Master_GST.findOne({ where: { IsDeleted: false, HSN_CODE: hsn, IGST: igst } });
   if (dup) return { status: 409, message: "GST slab already exists for this HSN and IGST" };
 
   const row = await Master_GST.create({
@@ -16,7 +31,7 @@ export const createGst = async ({ GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE
     HSN_CODE: hsn,
     CGST: Number(CGST || 0),
     SGST: Number(SGST || 0),
-    IGST: Number(IGST || 0),
+    IGST: igst,
     EFF_DATE: EFF_DATE ? new Date(EFF_DATE) : new Date(),
   });
   return { status: 201, message: "GST created successfully", data: row };
@@ -26,20 +41,21 @@ export const updateGst = async ({ Pk_gst_id, GST_NAME, HSN_CODE, CGST, SGST, IGS
   if (!Pk_gst_id) return { status: 400, message: "Pk_gst_id is required" };
   const hsn = String(HSN_CODE || "").trim();
 
-  const dup = await Master_GST.findOne({
-    where: { IsDeleted: false, Pk_gst_id: { [Op.ne]: Pk_gst_id }, HSN_CODE: hsn, IGST: Number(IGST || 0) },
-  });
-  if (dup) return { status: 409, message: "GST slab already exists" };
-
   const existing = await Master_GST.findOne({ where: { Pk_gst_id, IsDeleted: false } });
   if (!existing) return { status: 404, message: "GST record not found" };
+
+  const { igst } = gstSplit({ CGST: CGST ?? existing.CGST, SGST: SGST ?? existing.SGST, IGST: IGST ?? existing.IGST });
+  const dup = await Master_GST.findOne({
+    where: { IsDeleted: false, Pk_gst_id: { [Op.ne]: Pk_gst_id }, HSN_CODE: hsn, IGST: igst },
+  });
+  if (dup) return { status: 409, message: "GST slab already exists" };
 
   await existing.update({
     GST_NAME: GST_NAME ?? existing.GST_NAME,
     HSN_CODE: hsn || existing.HSN_CODE,
     CGST: CGST !== undefined ? Number(CGST) : existing.CGST,
     SGST: SGST !== undefined ? Number(SGST) : existing.SGST,
-    IGST: IGST !== undefined ? Number(IGST) : existing.IGST,
+    IGST: igst,
     EFF_DATE: EFF_DATE ? new Date(EFF_DATE) : existing.EFF_DATE,
   });
   return { status: 200, message: "GST updated successfully", data: existing };

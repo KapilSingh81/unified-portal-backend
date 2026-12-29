@@ -134,3 +134,54 @@ export const account_device_request_item = sequelize.define("account_device_requ
 }, opts("account_device_request_item", [
   { name: "UX_account_device_request_item", unique: true, fields: ["request_id", "device_id"] },
 ]));
+
+/** Renewal of devices a customer already has: paid with points and in force at once. The bill is copied, like in account_order_bill. */
+export const account_renewal = sequelize.define("account_renewal", {
+  id: id(),
+  renewal_no: { type: DataTypes.STRING(20), allowNull: false, unique: "UX_account_renewal_no" },
+  company_id: { type: DataTypes.UUID, allowNull: false },
+  buyer_id: { type: DataTypes.UUID, allowNull: false },
+  seller_id: { type: DataTypes.UUID, allowNull: false },
+  plan_id: { type: DataTypes.BIGINT, allowNull: false },
+  period: { type: DataTypes.STRING(20), allowNull: false },
+  /** Make and model at the time of the renewal */
+  product_name: { type: DataTypes.STRING(255), allowNull: false },
+  quantity: { type: DataTypes.INTEGER, allowNull: false },
+  rate: money(),
+  hsn_code: { type: DataTypes.STRING(50), allowNull: false },
+  seller_state_id: { type: DataTypes.INTEGER, allowNull: false },
+  seller_state: { type: DataTypes.STRING(255), allowNull: false },
+  seller_gst_no: { type: DataTypes.STRING(50), allowNull: true },
+  buyer_state_id: { type: DataTypes.INTEGER, allowNull: false },
+  buyer_state: { type: DataTypes.STRING(255), allowNull: false },
+  is_intra_state: { type: DataTypes.BOOLEAN, allowNull: false },
+  cgst_percent: percent(),
+  sgst_percent: percent(),
+  igst_percent: percent(),
+  cgst_amount: money(),
+  sgst_amount: money(),
+  igst_amount: money(),
+  taxable: money(),
+  gst_amount: money(),
+  total: money(),
+  created_at: { type: DataTypes.DATE, allowNull: false },
+}, opts("account_renewal", [
+  { name: "IX_account_renewal_buyer", fields: ["buyer_id"] },
+  { name: "IX_account_renewal_seller", fields: ["seller_id"] },
+]));
+
+/** Devices of a renewal with the days they were renewed for. */
+export const account_renewal_item = sequelize.define("account_renewal_item", {
+  id: id(),
+  renewal_id: { type: DataTypes.UUID, allowNull: false },
+  device_id: { type: DataTypes.INTEGER, allowNull: false },
+  uid: { type: DataTypes.STRING(100), allowNull: true },
+  imei: { type: DataTypes.STRING(100), allowNull: true },
+  /** Last day before the renewal; null = the device had no plan */
+  old_valid_to: { type: DataTypes.DATEONLY, allowNull: true },
+  valid_from: { type: DataTypes.DATEONLY, allowNull: false },
+  valid_to: { type: DataTypes.DATEONLY, allowNull: false },
+}, opts("account_renewal_item", [
+  { name: "UX_account_renewal_item", unique: true, fields: ["renewal_id", "device_id"] },
+  { name: "IX_account_renewal_item_device", fields: ["device_id"] },
+]));

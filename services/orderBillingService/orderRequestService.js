@@ -11,6 +11,7 @@ import {
   Shipping_Address,
 } from "../../models/index.js";
 import { createPaymentEntry } from "./customerPaymentService.js";
+import { gstSplit } from "../masterService/gstMasterService.js";
 
 const UPLOAD_BASE_URL = process.env.UPLOAD_BASE_URL || "/Uploads";
 
@@ -220,9 +221,9 @@ export const getInterIntraStatusById = async ({ created_by, ShipingId, fk_gst_id
     data: {
       ...gst,
       GST_NAME: sameState ? "Intra-State" : "Inter-State",
-      CGST: sameState ? gst.CGST : 0,
-      SGST: sameState ? gst.SGST : 0,
-      IGST: sameState ? 0 : gst.IGST,
+      CGST: sameState ? gstSplit(gst).cgst : 0,
+      SGST: sameState ? gstSplit(gst).sgst : 0,
+      IGST: sameState ? 0 : gstSplit(gst).igst,
     },
   };
 };
@@ -247,9 +248,9 @@ export const getTaxCalculation = async ({ created_by, ShippingId, fk_subcategory
     message: "Tax calculated",
     data: {
       hsn_code: gst.HSN_CODE,
-      cgst: sameState ? gst.CGST : 0,
-      sgst: sameState ? gst.SGST : 0,
-      igst: sameState ? 0 : gst.IGST,
+      cgst: sameState ? gstSplit(gst).cgst : 0,
+      sgst: sameState ? gstSplit(gst).sgst : 0,
+      igst: sameState ? 0 : gstSplit(gst).igst,
     },
   };
 };

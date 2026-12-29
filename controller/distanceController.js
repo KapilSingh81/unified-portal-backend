@@ -1,6 +1,7 @@
 import { Op, literal } from "sequelize";
 import ResponseService from "../utils/httpService.js";
 import { fillVehicleNames } from "../utils/vehicleName.js";
+import { getDataStarts } from "../utils/activationStart.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { DATE_RE, fmt, formatSQLDate, getDistance, isValidDate } from "../utils/helper.js";
@@ -93,6 +94,7 @@ export const distanceController = async (req, res) => {
                 "di1",
                 // 'YYYY-MM-DD' exactly as stored in DB (no JS timezone conversion)
                 [literal("CONVERT(varchar(10), time_stamp, 23)"), "day"],
+                [literal("CONVERT(varchar(19), time_stamp, 120)"), "time"],
             ],
             where: {
                 fk_device_id: { [Op.in]: deviceIds },
@@ -121,8 +123,10 @@ export const distanceController = async (req, res) => {
         }
 
         // ---- Group rows by device (already ordered by device, time) ----
+        const startOf = await getDataStarts(deviceIds);
         const pointsByDevice = {};
         for (const r of rows) {
+            if (r.time < startOf(r.fk_device_id)) continue; // before the device was activated
             (pointsByDevice[Number(r.fk_device_id)] ??= []).push(r);
         }
 

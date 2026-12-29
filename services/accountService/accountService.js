@@ -1,3 +1,4 @@
+import { gstSplit } from "../masterService/gstMasterService.js";
 import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { Op, QueryTypes, UniqueConstraintError } from "sequelize";
@@ -24,23 +25,23 @@ import { AccountError, fromPaise, getBalance, movePoints, toPaise } from "./wall
 
 const UPI_RE = /^[a-z0-9._-]{2,60}@[a-z][a-z0-9]{1,30}$/i;
 const MAX_AMOUNT = 10000000;
-const MAX_QTY = 1000;
+export const MAX_QTY = 1000;
 /** Not finished: devices can still be sent or points returned. Devices go out only after the order is accepted. */
 const OPEN = ["PENDING", "ACCEPTED", "PARTIAL"];
 const CAN_SEND = ["ACCEPTED", "PARTIAL"];
 const REQUEST_STATUSES = ["PENDING", "ACCEPTED", "PARTIAL", "DISPATCHED", "REJECTED", "CANCELLED", "CLOSED"];
 const CASH = "CASH"; // in place of the UPI ID of a cash payment
 const TOPUP_STATUSES = ["PENDING", "APPROVED", "REJECTED"];
-const NAME_SQL = (user, profile) =>
+export const NAME_SQL = (user, profile) =>
   `COALESCE(NULLIF(${profile}.org_name, ''), NULLIF(LTRIM(RTRIM(CONCAT(${user}.first_name, ' ', ${user}.last_name))), ''), ${user}.user_name)`;
 
-const ok = (message, data = null) => ({ status: 200, message, data });
-const fail = (status, message) => { throw new AccountError(status, message); };
+export const ok = (message, data = null) => ({ status: 200, message, data });
+export const fail = (status, message) => { throw new AccountError(status, message); };
 const text = (value, max = 300) => String(value ?? "").trim().slice(0, max);
-const select = (sql, replacements, transaction) =>
+export const select = (sql, replacements, transaction) =>
   sequelize.query(sql, { replacements, transaction, type: QueryTypes.SELECT });
 
-const requireSeller = (actor) => {
+export const requireSeller = (actor) => {
   if (!isWalletSeller(actor.user.role)) fail(403, "Only a seller can do this");
 };
 
@@ -76,22 +77,22 @@ const nearest = (chain, fits) => {
 export const findSeller = async (user) => (isBuyer(user.role) ? nearest(await loadChain(user), isWalletSeller) : null);
 
 /** The Manufacturer whose device plans this user orders on, also when a dealer is the seller. */
-const requirePlanOwner = async (user) =>
+export const requirePlanOwner = async (user) =>
   nearest(await loadChain(user), canMakeDevicePlans) ?? fail(400, "No active Manufacturer is linked to your account");
 
-const requireBuyer = async (actor) => {
+export const requireBuyer = async (actor) => {
   if (!isBuyer(actor.user.role)) fail(403, "Your role does not buy points or devices");
   const seller = await findSeller(actor.user);
   if (!seller) fail(400, "No active seller is linked to your account");
   return seller;
 };
 
-const paging = (query) => {
+export const paging = (query) => {
   const page = Math.max(1, Math.trunc(Number(query.page)) || 1);
   const limit = Math.min(100, Math.max(1, Math.trunc(Number(query.limit)) || 10));
   return { page, limit, offset: (page - 1) * limit };
 };
-const paged = (rows, total, { page, limit }) => ({ rows, total: Number(total ?? 0), page, limit });
+export const paged = (rows, total, { page, limit }) => ({ rows, total: Number(total ?? 0), page, limit });
 
 // ---------------------------------------------------------------- overview
 
@@ -331,7 +332,7 @@ export const decideTopup = async (body, actor) => {
 // ---------------------------------------------------------------- GST
 
 /** State (and GST number) the seller bills from, taken from their profile. */
-const getSellerTax = async (sellerId, message, transaction) => {
+export const getSellerTax = async (sellerId, message, transaction) => {
   const [row] = await select(
     `SELECT p.pk_state_id AS state_id, s.StateName AS state_name, p.gst_no FROM user_profile p
      INNER JOIN State_Master s ON s.StateId = p.pk_state_id WHERE p.user_id = :sellerId`,
@@ -344,7 +345,7 @@ const getSellerTax = async (sellerId, message, transaction) => {
 const percentOf = (paise, percent) => Math.round((paise * Math.round(percent * 100)) / 10000);
 
 /** Price x quantity plus GST: CGST + SGST when the devices stay in the seller's state, otherwise IGST. */
-const makeBill = (plan, quantity, sellerStateId, shipStateId) => {
+export const makeBill = (plan, quantity, sellerStateId, shipStateId) => {
   const intra = Number(sellerStateId) === Number(shipStateId);
   const rates = { cgst: intra ? plan.cgst_percent : 0, sgst: intra ? plan.sgst_percent : 0, igst: intra ? 0 : plan.igst_percent };
   const taxable = toPaise(plan.price) * quantity;
@@ -365,10 +366,10 @@ const makeBill = (plan, quantity, sellerStateId, shipStateId) => {
 const MONTHS = { MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, ANNUAL: 12 };
 const DAY = 86400000;
 /** Calendar day in India as yyyy-mm-dd. */
-const indiaDay = (date = new Date()) => new Date(date.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+export const indiaDay = (date = new Date()) => new Date(date.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
 
 /** First and last day of a plan that starts on `day`; a custom plan has its own fixed dates. */
-const planDates = (plan, day) => {
+export const planDates = (plan, day) => {
   if (plan.period === "CUSTOM") return { valid_from: plan.valid_from, valid_to: plan.valid_to };
   const [y, m, d] = day.split("-").map(Number);
   const month = m - 1 + MONTHS[plan.period];
@@ -378,7 +379,7 @@ const planDates = (plan, day) => {
 };
 
 /** Running plans of a seller. A plan disappears when its make or model is deleted, or its custom dates are over. */
-const planRows = async (sellerId, { orderable = false, transaction } = {}) => {
+export const planRows = async (sellerId, { orderable = false, transaction } = {}) => {
   const today = indiaDay();
   const rows = await select(
     `SELECT p.plan_id, p.make_id, p.model_id, p.period, p.price, CONVERT(char(10), p.valid_from, 23) AS valid_from,
@@ -393,9 +394,13 @@ const planRows = async (sellerId, { orderable = false, transaction } = {}) => {
      ORDER BY mk.device_make_name, md.device_model_name, CASE p.period WHEN 'MONTHLY' THEN 1 WHEN 'QUARTERLY' THEN 2 WHEN 'HALF_YEARLY' THEN 3 WHEN 'ANNUAL' THEN 4 ELSE 5 END, p.valid_from`,
     { sellerId, today }, transaction
   );
-  const numbers = ["gst_id", "cgst_percent", "sgst_percent", "igst_percent"];
+  const taxOf = (row) => {
+    if (row.gst_id == null) return { gst_id: null, cgst_percent: null, sgst_percent: null, igst_percent: null };
+    const { cgst, sgst, igst } = gstSplit({ CGST: row.cgst_percent, SGST: row.sgst_percent, IGST: row.igst_percent });
+    return { gst_id: Number(row.gst_id), cgst_percent: cgst, sgst_percent: sgst, igst_percent: igst };
+  };
   return rows.map((row) => ({
-    ...row, ...Object.fromEntries(numbers.map((key) => [key, row[key] == null ? null : Number(row[key])])),
+    ...row, ...taxOf(row),
     plan_id: Number(row.plan_id), price: Number(row.price), ...planDates(row, today),
     expired: row.period === "CUSTOM" && row.valid_to < today,
   }));
@@ -599,7 +604,12 @@ export const getRequestDevices = async (query, actor) => {
       where: stockWhere(request.seller_id, plan), attributes: ["device_id", "uid", "imei", "iccid"], order: [["device_id", "ASC"]], limit: MAX_QTY, raw: true,
     })
     : [];
-  return ok("Devices", { sent: sent.map((row) => ({ ...row, ...planDates(plan, indiaDay(new Date(row.dispatched_at))) })), stock });
+  // The plan starts with the activation, so a device has a last day only from then on
+  const saved = sent.length
+    ? await select("SELECT fk_device_id, CONVERT(char(10), next_recharge_date, 23) AS valid_to FROM customer_device_validity WHERE fk_device_id IN (:ids) ORDER BY id", { ids: sent.map((row) => row.device_id) })
+    : [];
+  const tillOf = new Map(saved.map((row) => [row.fk_device_id, row.valid_to]));
+  return ok("Devices", { sent: sent.map((row) => ({ ...row, valid_to: tillOf.get(row.device_id) ?? null })), stock });
 };
 
 const stockWhere = (sellerId, plan) => ({
