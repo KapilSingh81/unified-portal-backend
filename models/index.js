@@ -8,6 +8,8 @@ import { parentUserMappingModel } from "./parentUserMappingModel.js";
 import { roleMenuMappingModel } from "./roleMenuMappingModel.js";
 import { rolePermissionMappingModel } from "./rolePermissionMappingModel.js";
 import { allLogModel } from "./allLogModel.js";
+import { userFcmTokenModel } from "./userFcmTokenModel.js";
+import { userLoginSessionModel } from "./userLoginSessionModel.js";
 import { route_stop_type_master, route_location_master } from "./master/routeLocationModel.js";
 import { route_geofence_master } from "./master/routeGeoFenceModel.js";
 import { route_master, route_stop_mapping } from "./master/routeMasterModel.js";
@@ -36,6 +38,9 @@ parentUserMappingModel.belongsTo(userModel, rel("child_user_id", "child"));
 // UserMaster 1 -> * AllLog (actor)
 userModel.hasMany(allLogModel, rel("user_id", "logs"));
 allLogModel.belongsTo(userModel, rel("user_id", "actor"));
+
+// UserMaster 1 -> * FCM token (no FK in the DB, same as revoked_token)
+userFcmTokenModel.belongsTo(userModel, { foreignKey: "user_id", as: "user", constraints: false });
 
 // Role / Menu -> RoleMenuMapping
 roleModel.hasMany(roleMenuMappingModel, rel("role_id", "menuMappings"));
@@ -71,6 +76,8 @@ export {
     roleMenuMappingModel,
     rolePermissionMappingModel,
     allLogModel,
+    userFcmTokenModel,
+    userLoginSessionModel,
 };
 
 export * from "./account/userProfileModel.js";

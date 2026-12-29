@@ -28,11 +28,27 @@ const authRouter = express.Router();
  *                 type: string
  *                 enum: [web, mobile]
  *                 description: Where the user logs in from
+ *               fcm_token:
+ *                 type: string
+ *                 description: Firebase token of the phone (mobile app only, optional)
+ *               device_id:
+ *                 type: string
+ *                 description: Fixed id of the phone, so logging in again on it does not use another place
+ *               device_name:
+ *                 type: string
+ *                 example: Samsung Galaxy S24
+ *                 description: Shown in the device list when the limit is reached
+ *               logout_device_id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: id of the device to logout, taken from the 409 response
  *     responses:
  *       200:
- *         description: Login successful, returns user and JWT token
+ *         description: Login successful, returns user and JWT token (and fcm_registered when fcm_token was sent)
  *       400:
  *         description: Invalid credentials, missing fields or invalid type
+ *       409:
+ *         description: Already logged in on 5 phones; errors.devices lists them (id, device_name, login_at)
  */
 authRouter.post("/login", login);
 
@@ -40,7 +56,7 @@ authRouter.post("/login", login);
  * @swagger
  * /api/auth/logout:
  *   post:
- *     summary: Logout this device only (the sent token is revoked; other logins of the same user keep working)
+ *     summary: Logout this device only (the sent token is revoked and its phone stops getting notifications; other logins of the same user keep working)
  *     tags: [Auth]
  *     security:
  *       - bearerAuth: []

@@ -46,6 +46,9 @@ const Auth = async (req, res, next) => {
         req.userId = decoded.id;
         req.companyId = decoded.company_id;
         req.roleId = decoded.role_id;
+        req.loginType = decoded.type;
+        req.token = token;
+        req.tokenExpiresAt = new Date(decoded.exp * 1000);
         next();
     } catch (error) {
         console.log(error);
