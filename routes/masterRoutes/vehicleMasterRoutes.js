@@ -151,24 +151,21 @@ router.post("/DeleteVehicleMaster", staffMay("can_delete"), ctrl.DeleteVehicleMa
  * @swagger
  * /api/VehicleMaster/VahanConfig:
  *   get:
- *     summary: Price per paid Vahan RC lookup
+ *     summary: Whether the Vahan RC lookup is available
  *     tags: [Vehicle Master]
  *     security:
  *       - bearerAuth: []
  *     responses:
- *       200: { description: "{ price, currency, enabled }" }
+ *       200: { description: "{ enabled }" }
  */
 router.get("/VahanConfig", ctrl.GetVahanConfig);
 
 /**
  * @swagger
- * /api/VehicleMaster/VahanCreateOrder:
+ * /api/VehicleMaster/VahanFetch:
  *   post:
- *     summary: Create a Razorpay order for one RC lookup
- *     description: >
- *       Returns 409 if the vehicle already exists (no charge). If the same vehicle was fetched in the
- *       last 24h, or a paid lookup is pending after an RC failure, RC data is returned with charged=false
- *       and no order is created.
+ *     summary: Fetch RC details of one vehicle
+ *     description: The same vehicle fetched in the last 24h is returned again without calling the RC API.
  *     tags: [Vehicle Master]
  *     security:
  *       - bearerAuth: []
@@ -182,36 +179,10 @@ router.get("/VahanConfig", ctrl.GetVahanConfig);
  *             properties:
  *               vehicle_num: { type: string, example: UP33BC0660 }
  *     responses:
- *       200: { description: "Order created (payment_required=true) or RC data (vehicle)" }
- *       409: { description: Vehicle already exists }
- */
-router.post("/VahanCreateOrder", staffMay("can_add"), ctrl.VahanCreateOrder);
-
-/**
- * @swagger
- * /api/VehicleMaster/VahanVerifyAndFetch:
- *   post:
- *     summary: Verify Razorpay payment and fetch RC details
- *     description: Re-send the same body after a 502 to retry the RC fetch without paying again.
- *     tags: [Vehicle Master]
- *     security:
- *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [razorpay_order_id, razorpay_payment_id, razorpay_signature]
- *             properties:
- *               razorpay_order_id: { type: string }
- *               razorpay_payment_id: { type: string }
- *               razorpay_signature: { type: string }
- *     responses:
  *       200: { description: "RC details mapped to vehicle master fields (data.vehicle)" }
- *       400: { description: Payment verification failed }
- *       502: { description: "RC API failed; data.retry tells if a free retry is allowed" }
+ *       409: { description: Vehicle already exists }
+ *       502: { description: RC API failed; send the same request to retry }
  */
-router.post("/VahanVerifyAndFetch", staffMay("can_add"), ctrl.VahanVerifyAndFetch);
+router.post("/VahanFetch", staffMay("can_add"), ctrl.VahanFetch);
 
 export default router;

@@ -1,5 +1,6 @@
 import { Op, literal } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { formatDuration, parseDateTime, toMs } from "../utils/helper.js";
@@ -88,6 +89,7 @@ export const idleReportController = async (req, res) => {
         if (!devices.length) {
             return ResponseService.error(res, "No device found", 404);
         }
+        await fillVehicleNames(devices);
 
         const pointsByDevice = await fetchPointsByDevice(
             devices.map((d) => Number(d.id)),
@@ -151,6 +153,7 @@ export const idleDeviceDetailController = async (req, res) => {
         if (!device) {
             return ResponseService.error(res, "No device found", 404);
         }
+        await fillVehicleNames([device]);
 
         const deviceId = Number(device.id);
 

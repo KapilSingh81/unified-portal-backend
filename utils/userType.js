@@ -108,6 +108,24 @@ export const isResellerRole = (role) => [USER_TYPES.DEALER, USER_TYPES.RESELLER]
 /** Who has the Module Access page: a Manufacturer for their users, a dealer / distributor / reseller for their customers. */
 export const canGiveModules = (role) => canSubscribe(role) || isResellerRole(role);
 
+/**
+ * Role in the Account section (points, UPI, device requests), or null when the role has none.
+ * The chain starts at the Manufacturer: Admin is not part of it, and Staff and Installer neither buy nor sell.
+ */
+export const getWalletRole = (role) => {
+    const type = roleTypeOf(role);
+    return [USER_TYPES.MANUFACTURER, USER_TYPES.DEALER, USER_TYPES.RESELLER, USER_TYPES.CUSTOMER].includes(type) ? type : null;
+};
+
+/** Collects UPI payments from the level below: Manufacturer, Dealer and Reseller. */
+export const isWalletSeller = (role) => !['CUSTOMER', null].includes(getWalletRole(role));
+
+/** Only the Manufacturer makes device plans; the whole chain below orders on them. */
+export const canMakeDevicePlans = (role) => getWalletRole(role) === USER_TYPES.MANUFACTURER;
+
+/** Buys points and devices from the level above: Dealer, Reseller and Customer. */
+export const isWalletBuyer = (role) => !['MANUFACTURER', null].includes(getWalletRole(role));
+
 /** Types this actor can create; null = role has no known type (old "User role only" rule applies). */
 export const allowedTypesFor = (actor) => {
     if (actor.isAdmin) return ADMIN_CHILD_TYPES;

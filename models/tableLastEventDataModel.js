@@ -1,3 +1,6 @@
+import { DataTypes } from "sequelize";
+import { sequelize } from "../config/db.config.js";
+
 export const tableLastEventDataModel = sequelize.define("tbl_last_eventdata", {
     fk_device_id: {
         type: DataTypes.BIGINT,

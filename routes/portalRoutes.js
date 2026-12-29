@@ -33,6 +33,9 @@ import customerServiceAccessRoutes from "./planRoutes/customerServiceAccessRoute
 /* Sales Order Routes (Archive) */
 import salesOrderRoutes from "./accountRoutes/salesOrderRoutes.js";
 
+/* Account Routes */
+import accountRoutes from "./accountRoutes/accountRoutes.js";
+
 /* Device & Inventory Routes */
 import deviceMasterRoutes from "./deviceRoutes/deviceMasterRoutes.js";
 import deviceActivationRoutes from "./deviceRoutes/deviceActivationRoutes.js";
@@ -89,6 +92,9 @@ portalRouter.use("/CustomerService", customerServiceAccessRoutes);
 
 /* Sales Orders (Archive) */
 portalRouter.use("/SalesOrder", salesOrderRoutes);
+
+/* Account: points, UPI payments, device requests */
+portalRouter.use("/Account", accountRoutes);
 
 /* Devices & Inventory */
 portalRouter.use("/Device", deviceMasterRoutes);

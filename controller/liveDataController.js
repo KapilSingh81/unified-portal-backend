@@ -1,7 +1,7 @@
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
-import { getLiveData, onLiveTick } from "../services/trackingService/liveDataService.js";
+import { getLiveChanges, getLiveData, onLiveTick } from "../services/trackingService/liveDataService.js";
 
 const STATUS_KEYS = ["running", "idle", "stop", "inactive", "nodata"];
 const norm = (id) => String(id).toLowerCase();
@@ -89,7 +89,7 @@ const buildLivePayload = async (selected) => {
 /**
  * GET /api/tracking/live
  *
- * Live tracking for the logged-in user (data refreshed by the backend every 10s).
+ * Live tracking for the logged-in user (data refreshed by the backend every 5s).
  *
  *   (no userId)        -> the logged-in user's own vehicles
  *   ?userId=<sub user> -> that sub-user's vehicles (must be below the logged-in user, else 403)
@@ -113,8 +113,12 @@ const HEARTBEAT_MS = 25000;
  * GET /api/tracking/live/stream  (Server-Sent Events)
  *
  * Same data and same ?userId rule as GET /api/tracking/live, but the connection stays open:
- * the list is sent once on connect and again after every backend refresh (every 10s),
- * so the frontend needs no setInterval.
+ * the list is sent once on connect and again after every backend refresh (every 5s),
+ * so the frontend needs no polling.
+ *
+ *   ?changes=1 -> for long lists: the first event has every vehicle (full: true), later ones only what changed,
+ *                 with only the fields the screen shows. An event without changes is not sent.
+ *                 data: { full, updated_at, interval_seconds, vehicles, removed: [device ids] }; apply removed first
  *
  *   event: live   data: { updated_at, interval_seconds, selected_user, vehicle_count, status_counts, vehicles }
  */
@@ -138,12 +142,23 @@ export const streamLiveDataApi = async (req, res) => {
         });
         res.flushHeaders?.();
 
+        const changesOnly = req.query.changes === "1";
+        let since = null;
         let sending = false;
         const push = async () => {
             if (res.destroyed || res.writableEnded) return cleanup(); // client already gone
-            if (sending) return;
+            if (sending || res.writableNeedDrain) return; // slow client: the next refresh brings it up to date
             sending = true;
             try {
+                if (changesOnly) {
+                    const { full, version, updated_at, interval_seconds, rows, removed } = await getLiveChanges({ userIds: [scope.selected.id], since });
+                    if (res.writableEnded) return;
+                    since = version;
+                    if (!full && !rows.length && !removed.length) return;
+                    const head = JSON.stringify({ full, updated_at, interval_seconds, removed }).slice(0, -1);
+                    res.write(`event: live\ndata: ${head},"vehicles":[${rows.join(",")}]}\n\n`);
+                    return;
+                }
                 const payload = await buildLivePayload(scope.selected);
                 if (!res.writableEnded) res.write(`event: live\ndata: ${JSON.stringify(payload)}\n\n`);
             } catch (err) {

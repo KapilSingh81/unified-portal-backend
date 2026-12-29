@@ -1,5 +1,7 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { fillVehicleNames } from "../utils/vehicleName.js";
+import { getDataStarts, later } from "../utils/activationStart.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
 import { formatDuration, fmt, getDistance, toMs } from "../utils/helper.js";
 import { paginateArray } from "../utils/paginationService.js";
@@ -229,6 +231,7 @@ export const durationReportController = async (req, res) => {
         if (!devices.length) {
             return ResponseService.error(res, "No device found", 404);
         }
+        await fillVehicleNames(devices);
 
         const pointsByDevice = await fetchPointsByDevice(
             devices.map((d) => Number(d.id)),
@@ -237,13 +240,14 @@ export const durationReportController = async (req, res) => {
             false
         );
 
+        const startOf = await getDataStarts(devices.map((d) => Number(d.id)));
         const devicesSummary = [];
         let grandTotalDistanceKm = 0;
 
         for (const d of devices) {
             const { totals, totalDistanceKm, hasData, daily } = computeDurations(
                 pointsByDevice[Number(d.id)] ?? [],
-                { fromStr, toStr, includeDaily: true }
+                { fromStr: later(fromStr, startOf(d.id)), toStr, includeDaily: true }
             );
             if (!hasData) continue;
 
@@ -296,13 +300,15 @@ export const durationDeviceDetailController = async (req, res) => {
         if (!device) {
             return ResponseService.error(res, "No device found", 404);
         }
+        await fillVehicleNames([device]);
 
         const deviceId = Number(device.id);
         const pointsByDevice = await fetchPointsByDevice([deviceId], fromStr, toStr, false);
 
+        const startOf = await getDataStarts([deviceId]);
         const { totals, totalDistanceKm, daily } = computeDurations(
             pointsByDevice[deviceId] ?? [],
-            { fromStr, toStr, includeDaily: true }
+            { fromStr: later(fromStr, startOf(deviceId)), toStr, includeDaily: true }
         );
 
         const { items, pagination } = paginateArray(daily, req.body);

@@ -126,6 +126,7 @@ export * from "./order/userRequestModel.js";
 export * from "./order/deviceServiceRequestModel.js";
 
 export * from "./billing/walletModel.js";
+export * from "./billing/accountModel.js";
 export * from "./billing/paymentGatewayModel.js";
 export * from "./billing/customerPaymentModel.js";
 export * from "./billing/invoiceModel.js";

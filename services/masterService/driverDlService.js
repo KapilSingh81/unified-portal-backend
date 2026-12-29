@@ -1,5 +1,4 @@
-import crypto from "node:crypto";
-import Razorpay from "razorpay";
+import { randomUUID } from "node:crypto";
 import { Op } from "sequelize";
 import { Driver } from "../../models/master/driverMasterModel.js";
 import { driver_dl_lookup } from "../../models/master/driverDlLookupModel.js";
@@ -7,9 +6,7 @@ import { asOwner } from "../../middleware/portalAuth.js";
 import { allowedCustomer, toDateOnly } from "./vehicleMasterService.js";
 
 const REUSE_HOURS = 24;
-const MAX_FREE_RETRIES = 3;
 const normalize = value => String(value ?? "").trim().toUpperCase().replace(/\s+/g, "");
-const getLookupPrice = () => Math.round(Number(process.env.DRIVER_DL_PRICE || 10) * 100) / 100;
 const endpoint = () => (process.env.IDSPAY_BASE_URL || "https://javabackend.idspay.in/api/v1/prod").replace(/\/+$/, "")
   + (process.env.DRIVER_DL_ENDPOINT || "/srv2/validation/dl");
 const credentials = () => ({
@@ -20,10 +17,7 @@ const credentials = () => ({
 
 export const getDlConfig = () => ({
   status: 200, message: "Licence lookup config",
-  data: { price: getLookupPrice(), currency: "INR", enabled: Boolean(
-    Number.isFinite(getLookupPrice()) && getLookupPrice() > 0 && endpoint().startsWith("https://") &&
-    Object.values(credentials()).every(Boolean) && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
-  ) },
+  data: { enabled: endpoint().startsWith("https://") && Object.values(credentials()).every(Boolean) },
 });
 
 export function mapDlToDriver(data, number, dob) {
@@ -61,33 +55,8 @@ async function callDlApi(lookup) {
   return driver;
 }
 
-const expired = () => ({ status: 409, message: "Lookup expired. Start a new lookup." });
-
-async function fulfil(lookup) {
-  if (lookup.status === "USED") {
-    if (Date.now() - new Date(lookup.used_at).getTime() > REUSE_HOURS * 3600000) return expired();
-    return { status: 200, message: "Licence details fetched", data: { driver: JSON.parse(lookup.dl_data) } };
-  }
-  if (lookup.status !== "PAID" || lookup.api_attempts >= MAX_FREE_RETRIES)
-    return { status: 409, message: "Lookup unavailable. Contact support before paying again." };
-  const attempts = lookup.api_attempts + 1;
-  const [claimed] = await driver_dl_lookup.update({ status: "FETCHING", api_attempts: attempts },
-    { where: { id: lookup.id, status: "PAID", api_attempts: lookup.api_attempts } });
-  if (!claimed) return { status: 409, message: "Lookup already in progress" };
-  try {
-    const driver = await callDlApi(lookup);
-    await driver_dl_lookup.update({ status: "USED", used_at: new Date(), dl_data: JSON.stringify(driver), api_error: null },
-      { where: { id: lookup.id } });
-    return { status: 200, message: "Licence details fetched", data: { driver } };
-  } catch {
-    await driver_dl_lookup.update({ status: "PAID", api_error: "Licence verification failed" }, { where: { id: lookup.id } });
-    const retry = attempts < MAX_FREE_RETRIES;
-    return { status: 502, message: retry ? "Verification failed. Payment saved. Retry without paying again." :
-      "Verification failed. Contact support for a refund.", data: { retry, razorpay_order_id: lookup.razorpay_order_id } };
-  }
-}
-
-export async function createLookupOrder(input, actor) {
+/** Fetches the details of one driving licence. Reuses a recent lookup; call again to retry a failure. */
+export async function fetchLicence(input, actor) {
   const customer_id = await allowedCustomer(asOwner(actor), input.user_id);
   const dl_number = normalize(input.dlNumber);
   const dob = toDateOnly(input.dob);
@@ -97,53 +66,24 @@ export async function createLookupOrder(input, actor) {
   const scope = { company_id: actor.companyId, user_id: actor.userId, customer_id, dl_number, dob };
   if (await Driver.count({ where: { company_id: actor.companyId, license_number: dl_number, is_deleted: false } }))
     return { status: 409, message: "This licence is already registered" };
-  const previous = await driver_dl_lookup.findOne({
-    where: { ...scope, [Op.or]: [
-      { status: "USED", used_at: { [Op.gte]: new Date(Date.now() - REUSE_HOURS * 3600000) } },
-      { status: ["PAID", "FETCHING"] },
-    ] }, order: [["created_at", "DESC"]],
-  });
-  if (previous) return fulfil(previous);
+  const latest = where => driver_dl_lookup.findOne({ where: { ...scope, ...where }, order: [["created_at", "DESC"]] });
+  const recent = await latest({ status: "USED", used_at: { [Op.gte]: new Date(Date.now() - REUSE_HOURS * 3600000) } });
+  if (recent) return { status: 200, message: "Licence details fetched", data: { driver: JSON.parse(recent.dl_data) } };
   if (!getDlConfig().data.enabled) return { status: 503, message: "Licence service is not configured" };
-  const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-  const amount = getLookupPrice();
-  const order = await razorpay.orders.create({ amount: Math.round(amount * 100), currency: "INR",
-    receipt: "dl" + crypto.randomUUID(), notes: { purpose: "DRIVER_DL_LOOKUP" } });
-  await driver_dl_lookup.create({ ...scope, amount, razorpay_order_id: order.id });
-  return { status: 200, message: "Order created", data: {
-    payment_required: true, key_id: process.env.RAZORPAY_KEY_ID, order_id: order.id,
-    amount: Math.round(amount * 100), currency: "INR",
-  } };
-}
 
-export const verifyAndFetch = async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature }, actor) => {
-  if (!razorpay_order_id) return { status: 400, message: "razorpay_order_id is required" };
-  const lookup = await driver_dl_lookup.findOne({ where: { razorpay_order_id, user_id: actor.userId, company_id: actor.companyId } });
-  if (!lookup || !await allowedCustomer(asOwner(actor), lookup.customer_id)) return { status: 404, message: "Lookup order not found" };
-
-  if (lookup.status === "CREATED") {
-    if (!razorpay_payment_id || !razorpay_signature) {
-      return { status: 400, message: "razorpay_payment_id and razorpay_signature are required" };
-    }
-    const expected = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest("hex");
-    const a = Buffer.from(expected);
-    const b = Buffer.from(String(razorpay_signature));
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-
-      return { status: 400, message: "Payment verification failed" };
-    }
-    const [paid] = await driver_dl_lookup.update({ status: "PAID", razorpay_payment_id, paid_at: new Date() },
-      { where: { id: lookup.id, status: "CREATED" } });
-    if (!paid) return { status: 409, message: "Order is already being processed" };
-    await lookup.reload();
-  } else if (lookup.status === "FAILED") {
-    return { status: 400, message: "Payment verification failed for this order" };
+  const lookup = await latest({ status: ["OPEN", "PAID", "FETCHING"] })
+    ?? await driver_dl_lookup.create({ ...scope, amount: 0, status: "OPEN", razorpay_order_id: `FREE-${randomUUID()}` });
+  // Only one request at a time calls the licence API for a lookup
+  const [claimed] = await driver_dl_lookup.update({ status: "FETCHING", api_attempts: lookup.api_attempts + 1 },
+    { where: { id: lookup.id, status: ["OPEN", "PAID"], api_attempts: lookup.api_attempts } });
+  if (!claimed) return { status: 409, message: "Lookup already in progress" };
+  try {
+    const driver = await callDlApi(lookup);
+    await driver_dl_lookup.update({ status: "USED", used_at: new Date(), dl_data: JSON.stringify(driver), api_error: null },
+      { where: { id: lookup.id } });
+    return { status: 200, message: "Licence details fetched", data: { driver } };
+  } catch {
+    await driver_dl_lookup.update({ status: "OPEN", api_error: "Licence verification failed" }, { where: { id: lookup.id } });
+    return { status: 502, message: "Licence verification failed. Please try again, or enter the details manually." };
   }
-
-  const result = await fulfil(lookup);
-  if (result.status === 200) result.data.charged = true;
-  return result;
-};
+}
