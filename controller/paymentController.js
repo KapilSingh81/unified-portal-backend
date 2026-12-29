@@ -12,7 +12,7 @@ import ResponseService from "../utils/httpService.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { canSubscribe, roleTypeOf, USER_TYPES } from "../utils/userType.js";
 import { getLiveSummary } from "../services/trackingService/liveDataService.js";
-import { getInheritedModules, isFixedSidebarModule } from "../utils/moduleAccess.js";
+import { getInheritedModules, activeModules, isFixedSidebarModule } from "../utils/moduleAccess.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
 
@@ -131,13 +131,7 @@ const Dashboard = async (req, res) => {
         const isAdmin = ADMIN_ROLES.includes(role.name.trim().toLowerCase());
         const subscriber = canSubscribe(role);
 
-        const allActiveModules = await moduleModel.findAll({
-            where: { is_deleted: false, status: true },
-            attributes: ['id', 'name', 'url', 'icon'],
-            order: [['name', 'ASC']],
-            raw: true,
-        });
-        const modules = allActiveModules.filter((m) => !isFixedSidebarModule(m));
+        const modules = await activeModules();
         const moduleIds = modules.map((m) => m.id);
 
         const allMenus = moduleIds.length

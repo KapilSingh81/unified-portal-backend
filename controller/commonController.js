@@ -1,7 +1,6 @@
 import { literal, Op } from "sequelize";
 import { companyModel } from "../models/companyModel.js";
 import { customerDeviceModel } from "../models/customerDeviceModel.js";
-import { moduleModel } from "../models/moudleModel.js";
 import { roleModel } from "../models/roleModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
@@ -9,6 +8,7 @@ import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
 import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
+import { activeModules } from "../utils/moduleAccess.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
 export const companyDDList = async (req, res) => {
@@ -55,13 +55,10 @@ export const roleDDList = async (req, res) => {
     }
 };
 
+/** The same modules as on the dashboard. */
 export const moduleDDList = async (req, res) => {
     try {
-        const modules = await moduleModel.findAll({
-            where: { is_deleted: false, status: true },
-            order: [['name', 'ASC']],
-            attributes: ['id', 'name'],
-        });
+        const modules = (await activeModules()).map(({ id, name }) => ({ id, name }));
         return ResponseService.success(res, 'Success', modules);
     } catch (error) {
         console.error(error.message);
