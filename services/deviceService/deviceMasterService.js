@@ -10,7 +10,17 @@ import {
 import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middleware/portalAuth.js";
 import { parseExcelRows } from "../../utils/portalHelpers.js";
 import { communicationDeviceName, withCommunicationDevices } from "../communicationService/communicationService.js";
-import { updateSimDetailsByIccid } from "../../utils/taisysClient.js";
+import { verifySimWithTaisys } from "../../utils/taisysClient.js";
+
+const TAISYS_SIM_TYPE = 1; // sim_integrator_master.integrator_code
+
+/** Clears the previous SIM's details when a device gets another ICCID. */
+const EMPTY_SIM_DETAILS = {
+  first_imsi: null, first_tsp: null, first_sim: null, first_status: null,
+  second_tsp: null, second_simcd : null, second_status: null,
+  card_state: "INACTIVE", card_status: null, activated_date: null, valid_till_date: null,
+  sim_plan: null, singleDualStatus: null, fallBackIccid: null,
+};
 
 /** Whose stock a new device goes to: Staff always adds to its Manufacturer's stock. */
 const stockOwnerId = (actor, requested) => (worksForOwner(actor) ? actor.ownerId : requested || actor.userId);
@@ -43,7 +53,7 @@ function stockIdentifiers(input) {
     /^\d{15}$/.test(fields.imei) && /^[a-z0-9]{19,20}$/i.test(fields.iccid) ? fields : null;
 }
 
-export async function addStockDevice(input, options, actor) {
+export async function singleUploadDevice(input, options, actor) {
   const fields = stockIdentifiers(input);
   if (!fields) return { status: 400, message: "Check UID, IMEI and ICCID format" };
   return addDevice({ ...fields, ...options }, actor, { newStock: true });
@@ -62,6 +72,17 @@ export async function changeStockDevice(input, actor, options = null) {
     ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
     ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
   };
+
+  // A changed Taisys ICCID needs LCM_001 too; checked before the transaction so no lock waits on Taisys.
+  let simDetails = {};
+  if (fields && Number(options.fk_sim_type_id) === TAISYS_SIM_TYPE) {
+    const current = await portal_device_master.findOne({ where: scope, attributes: ["iccid"], raw: true });
+    if (current && current.iccid !== fields.iccid) {
+      const sim = await verifySimWithTaisys(fields.iccid);
+      if (!sim.details) return { status: 400, message: sim.error };
+      simDetails = { ...EMPTY_SIM_DETAILS, ...sim.details };
+    }
+  }
 
   return sequelize.transaction(async (transaction) => {
     const device = await portal_device_master.findOne({ where: scope, raw: true, transaction });
@@ -97,7 +118,7 @@ export async function changeStockDevice(input, actor, options = null) {
 
     if (fields) {
       await sim_master.update({
-        iccid: fields.iccid, fk_integrator_code: options.fk_sim_type_id, fk_backend_id: options.fk_backend_id, last_updated_date: now,
+        iccid: fields.iccid, fk_integrator_code: options.fk_sim_type_id, fk_backend_id: options.fk_backend_id, last_updated_date: now, ...simDetails,
       }, { where: { fk_product_id: deviceId, iccid: device.iccid }, transaction });
       return { status: 200, message: "Device updated" };
     }
@@ -163,6 +184,14 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   if (dupIccid) errs.push("Duplicate ICCID");
   if (errs.length) return { status: 409, message: errs.join(", ") };
 
+  // A Taisys SIM is saved only when Taisys confirms it (LCM_001).
+  let simDetails = {};
+  if (Number(dto.fk_sim_type_id) === TAISYS_SIM_TYPE) {
+    const sim = await verifySimWithTaisys(iccid);
+    if (!sim.details) return { status: 400, message: sim.error };
+    simDetails = sim.details;
+  }
+
   const targetCompanyId = dto.company_id && actor.isSuperAdmin ? dto.company_id : actor.companyId;
   const ownerUserId = stockOwnerId(actor, dto.user_id);
   const now = new Date();
@@ -203,6 +232,7 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
         created_date: now,
         last_updated_date: now,
         is_updated: false,
+        ...simDetails,
       },
       { transaction }
     );
@@ -225,13 +255,25 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
     return dev;
   }));
 
-  try {
-    await updateSimDetailsByIccid(iccid);
-  } catch {
-    // non-fatal external sync
-  }
-
   return { status: 201, message: "Device added successfully", data: device };
+};
+
+/** Checks valid rows with Taisys; a row stays valid only for LCM_001. Returns the SIM details by ICCID. */
+const verifySims = async (items) => {
+  const queue = items.filter((x) => x.remarks === "Valid");
+  const simDetails = new Map();
+  let down = null;
+  const worker = async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      const sim = down || (await verifySimWithTaisys(item.iccid));
+      if (sim.unreachable) down = sim; // do not wait for a timeout on every remaining row
+      if (sim.details) simDetails.set(item.iccid, sim.details);
+      else item.remarks = sim.error;
+    }
+  };
+  await Promise.all(Array.from({ length: 10 }, worker));
+  return simDetails;
 };
 
 export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
@@ -289,15 +331,17 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
     if (errs.length) item.remarks = errs.join(", ");
     else for (const [key, values] of Object.entries(seen)) values.add(item[key].toUpperCase());
   }
+  const simDetails = Number(fk_sim_type_id) === TAISYS_SIM_TYPE ? await verifySims(items) : new Map();
 
   return {
     status: 200,
     message: items.some((x) => x.remarks !== "Valid") ? "Validation completed with errors" : "All rows valid",
     data: items,
+    simDetails,
   };
 };
 
-export const uploadDeviceData = async (fileBuffer, params, actor) => {
+export const bulkUploadDevice = async (fileBuffer, params, actor) => {
   const verified = await verifyUploadDeviceData(fileBuffer, params, actor);
   if (verified.status !== 200) return verified;
 
@@ -345,6 +389,7 @@ export const uploadDeviceData = async (fileBuffer, params, actor) => {
           created_date: now,
           last_updated_date: now,
           is_updated: false,
+          ...verified.simDetails.get(item.iccid),
         },
         { transaction }
       );

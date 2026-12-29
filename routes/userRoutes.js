@@ -107,6 +107,7 @@ userRouter.post('/create', Auth, Create);
  *     description: >
  *       Admin sees all users. A non-admin sees only their own sub-users (children, grandchildren and so on).
  *       A manufacturer sees itself (is_self = true) and every user it created; send parent_id for the users of a sub-user.
+ *       A dealer or reseller sees itself (is_self = true) and its sub-users.
  *       Each user includes parentName and childCount (number of direct sub-users).
  *       Use parent_id to list the direct sub-users of a user, or add deep=true for all nested descendants.
  *     tags: [User]

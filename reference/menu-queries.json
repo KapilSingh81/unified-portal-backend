@@ -127,8 +127,8 @@
       {
         "title": "Single device / save",
         "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
-        "apiKey": "addStockDevice",
-        "endpoint": "Device/AddStockDevice",
+        "apiKey": "singleUploadDevice",
+        "endpoint": "Device/SingleUploadDevice",
         "kind": "write"
       },
       {
@@ -165,8 +165,8 @@
         "title": "Bulk upload / proceed",
         "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
         "note": "Repeat for each validated device. File parsing and external SIM calls happen outside this template.",
-        "apiKey": "uploadDeviceData",
-        "endpoint": "Device/UploadDeviceData",
+        "apiKey": "bulkUploadDevice",
+        "endpoint": "Device/BulkUploadDevice",
         "kind": "write"
       }
     ]
