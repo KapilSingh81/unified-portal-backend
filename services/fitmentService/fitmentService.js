@@ -22,7 +22,8 @@ async function scopedDevice(where, actor) {
   return portal_device_master.findOne({ where: {
     ...where, is_deleted: false,
     ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
-    ...(actor.isAdmin ? {} : { user_id: { [Op.in]: users } }),
+    // Op.and: `where` may already have a user_id (the selected customer), which must stay
+    ...(actor.isAdmin ? {} : { [Op.and]: [{ user_id: { [Op.in]: users } }] }),
   }, raw: true });
 }
 
