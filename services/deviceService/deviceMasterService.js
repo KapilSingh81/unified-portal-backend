@@ -17,7 +17,7 @@ const TAISYS_SIM_TYPE = 1; // sim_integrator_master.integrator_code
 /** Clears the previous SIM's details when a device gets another ICCID. */
 const EMPTY_SIM_DETAILS = {
   first_imsi: null, first_tsp: null, first_sim: null, first_status: null,
-  second_tsp: null, second_simcd : null, second_status: null,
+  second_tsp: null, second_sim: null, second_status: null,
   card_state: "INACTIVE", card_status: null, activated_date: null, valid_till_date: null,
   sim_plan: null, singleDualStatus: null, fallBackIccid: null,
 };
@@ -73,14 +73,12 @@ export async function changeStockDevice(input, actor, options = null) {
     ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
   };
 
-  // A changed Taisys ICCID needs LCM_001 too; checked before the transaction so no lock waits on Taisys.
+  // A changed Taisys ICCID gets fresh SIM details, or blank ones when Taisys does not confirm it; fetched before the transaction so no lock waits on Taisys.
   let simDetails = {};
   if (fields && Number(options.fk_sim_type_id) === TAISYS_SIM_TYPE) {
     const current = await portal_device_master.findOne({ where: scope, attributes: ["iccid"], raw: true });
     if (current && current.iccid !== fields.iccid) {
-      const sim = await verifySimWithTaisys(fields.iccid);
-      if (!sim.details) return { status: 400, message: sim.error };
-      simDetails = { ...EMPTY_SIM_DETAILS, ...sim.details };
+      simDetails = { ...EMPTY_SIM_DETAILS, ...(await verifySimWithTaisys(fields.iccid)).details };
     }
   }
 
@@ -184,12 +182,10 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   if (dupIccid) errs.push("Duplicate ICCID");
   if (errs.length) return { status: 409, message: errs.join(", ") };
 
-  // A Taisys SIM is saved only when Taisys confirms it (LCM_001).
+  // The device is saved even when Taisys does not confirm the SIM; its details then stay blank until a later SIM sync.
   let simDetails = {};
   if (Number(dto.fk_sim_type_id) === TAISYS_SIM_TYPE) {
-    const sim = await verifySimWithTaisys(iccid);
-    if (!sim.details) return { status: 400, message: sim.error };
-    simDetails = sim.details;
+    simDetails = (await verifySimWithTaisys(iccid)).details ?? {};
   }
 
   const targetCompanyId = dto.company_id && actor.isSuperAdmin ? dto.company_id : actor.companyId;
@@ -258,8 +254,8 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
   return { status: 201, message: "Device added successfully", data: device };
 };
 
-/** Checks valid rows with Taisys; a row stays valid only for LCM_001. Returns the SIM details by ICCID. */
-const verifySims = async (items) => {
+/** Fetches Taisys SIM details for valid rows, by ICCID. A failed lookup is only logged; the row stays valid. */
+const fetchSimDetails = async (items) => {
   const queue = items.filter((x) => x.remarks === "Valid");
   const simDetails = new Map();
   let down = null;
@@ -269,7 +265,6 @@ const verifySims = async (items) => {
       const sim = down || (await verifySimWithTaisys(item.iccid));
       if (sim.unreachable) down = sim; // do not wait for a timeout on every remaining row
       if (sim.details) simDetails.set(item.iccid, sim.details);
-      else item.remarks = sim.error;
     }
   };
   await Promise.all(Array.from({ length: 10 }, worker));
@@ -331,7 +326,7 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
     if (errs.length) item.remarks = errs.join(", ");
     else for (const [key, values] of Object.entries(seen)) values.add(item[key].toUpperCase());
   }
-  const simDetails = Number(fk_sim_type_id) === TAISYS_SIM_TYPE ? await verifySims(items) : new Map();
+  const simDetails = Number(fk_sim_type_id) === TAISYS_SIM_TYPE ? await fetchSimDetails(items) : new Map();
 
   return {
     status: 200,
