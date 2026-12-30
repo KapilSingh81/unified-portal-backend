@@ -89,7 +89,7 @@ const findManufacturer = async (userId) => {
         : null;
 };
 
-/** The modules in use: active ones without the fixed System Setup. The dashboard and the module dropdown both show these. */
+/** The modules in use: active ones without the fixed System Setup. The dashboard shows these. */
 export const activeModules = async () => (await moduleModel.findAll({
     where: { is_deleted: false, status: true }, attributes: ['id', 'name', 'url', 'icon'],
     order: [['name', 'ASC']], raw: true,

@@ -35,6 +35,7 @@ const Create = async (req, res) => {
     }
 };
 
+/** Only menus of active modules: the same modules as in the module dropdown. */
 const List = async (req, res) => {
     try {
         const { module_id } = req.query;
@@ -45,7 +46,10 @@ const List = async (req, res) => {
         }
         const menus = await menuModel.findAll({
             where,
-            include: [{ model: moduleModel, as: 'module', attributes: ['id', 'name'], required: true }],
+            include: [{
+                model: moduleModel, as: 'module', attributes: ['id', 'name'], required: true,
+                where: { is_deleted: false, status: true },
+            }],
             order: [['name', 'ASC']],
         });
         return ResponseService.success(res, 'Success', menus);

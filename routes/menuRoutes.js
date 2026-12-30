@@ -105,7 +105,7 @@ menuRouter.post('/create', Auth, Create);
  * @swagger
  * /api/menu/list:
  *   get:
- *     summary: List of menus (each menu includes its icon)
+ *     summary: List of menus of active modules (each menu includes its icon)
  *     tags: [Menu]
  *     parameters:
  *       - in: query
