@@ -3,7 +3,7 @@ import { userModulePaymentModel } from "../models/paymentModel.js";
 import { getActor, getSubtreeIds } from "../utils/helper.js";
 import { getEffectivePermissions, ADMIN_ROLES } from "../utils/permission.js";
 import { getClosedModuleCheck } from "../utils/moduleAccess.js";
-import { getFitmentOwnerId, getOwnerId, isViewOnlyInModules } from "../utils/userType.js";
+import { getFitmentOwnerId, getOwnerId } from "../utils/userType.js";
 import { requireMenuPermission } from "./requireMenuPermission.js";
 import ResponseService from "../utils/httpService.js";
 import Auth from "./auth.js";
@@ -153,22 +153,5 @@ export const checkMenuAccess = (menuNamesOrUrls = [], flag = "can_view") => {
   };
 };
 
-// Module APIs are /api/<Group>/<Action>. Many reads are POST and a few writes are GET, so the action name decides.
-const READ_ACTION = /^(Get|Export|Check)|List$|Dashboard$|^DeviceSearch$|^SimInformationV\d$/i;
-const WRITE_ACTION = /^(Add|Create|Update|Delete|Modify|SetDefault)/i;
-
-/** False for a request that changes data. An unknown POST counts as a change. */
-export const isReadRequest = (method, url) => {
-  const [, group = "", action = ""] = url.split(/[?#]/)[0].split("/").filter(Boolean);
-  if (["GET", "HEAD", "OPTIONS"].includes(method)) return !WRITE_ACTION.test(action);
-  return method === "POST" && (/^Report$/i.test(group) || READ_ACTION.test(action));
-};
-
-/** A Manufacturer can open every module page but cannot add, change or delete anything there. */
-export const blockViewOnlyWrites = (req, res, next) =>
-  !req.actor.isAdmin && isViewOnlyInModules(req.actor.user.role) && !isReadRequest(req.method, req.originalUrl)
-    ? ResponseService.forbidden(res, "Manufacturer can only view module data. Your staff can add or change it.")
-    : next();
-
 /** Standard authenticated + company/user actor middleware chain. */
-export const portalAuth = [Auth, attachUserContext, blockViewOnlyWrites];
+export const portalAuth = [Auth, attachUserContext];

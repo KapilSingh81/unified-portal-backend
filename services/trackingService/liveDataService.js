@@ -2,6 +2,7 @@ import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { hideLive, isPlanOver } from "../../utils/devicePlan.js";
 import { ACTIVATION_APPLY, sinceActivation } from "../../utils/activationStart.js";
+import { OVERSPEED_APPLY } from "../../utils/overspeed.js";
 import { INACTIVE_GAP_SECONDS, getNowIstStr, isValidCoord } from "../../controller/durationController.js";
 
 /**
@@ -152,7 +153,7 @@ SELECT cd.id                                         AS device_id,
        CONVERT(varchar(19), ls.engine_status_time, 120) AS engine_time,
 
        md.is_ignition_enable, md.is_ac_enable, md.is_door_enable, md.is_temp_enable,
-       md.overspeed_limit, md.enable_parking, md.parking_latitude, md.parking_longitude,
+       os.overspeed_limit, md.enable_parking, md.parking_latitude, md.parking_longitude,
        md.is_relay_on,
 
        v.id                                          AS v_id,
@@ -183,6 +184,7 @@ OUTER APPLY (
     ORDER BY ar.id DESC
 ) fit
 ${ACTIVATION_APPLY}
+${OVERSPEED_APPLY}
 -- a device is listed only once it has a recharge date (activated/recharged)
 WHERE v.next_recharge_date IS NOT NULL
 ORDER BY vehicle_no ASC, cd.id ASC`;
@@ -366,7 +368,7 @@ const listRow = (entry) => {
             Timestamp: e.Timestamp, GpsTimestamp: e.GpsTimestamp, GpsStatus: e.GpsStatus, Latitude: e.Latitude, Longitude: e.Longitude,
             Heading: e.Heading, Speed: e.Speed, Location: e.Location, EPC: e.EPC, EPV: e.EPV, DayDistance: e.DayDistance, SOS: e.SOS, Tamper: e.Tamper,
         },
-        Peripherial: { ACC: base.Peripherial.ACC, AC: base.Peripherial.AC },
+        Peripherial: { ACC: base.Peripherial.ACC, AC: base.Peripherial.AC, OverSpeedLimit: base.Peripherial.OverSpeedLimit },
         ActivityStatus: base.ActivityStatus,
         StatusSince: entry.statusLabel ? base.StatusSince : null, // the screen counts "Stopped since ..." itself
         Battery: base.Battery?.status ?? null,

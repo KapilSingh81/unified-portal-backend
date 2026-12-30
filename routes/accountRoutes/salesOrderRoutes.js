@@ -1,10 +1,14 @@
 import { Router } from "express";
 import { portalAuth } from "../../middleware/portalAuth.js";
 import { excelUpload } from "../../utils/portalHelpers.js";
+import ResponseService from "../../utils/httpService.js";
+import { canSubscribe } from "../../utils/userType.js";
 import * as ctrl from "../../controller/accountController/salesOrderController.js";
 
 const router = Router();
-router.use(...portalAuth);
+// Dealers, resellers and customers buy and sell only through Device Orders (/Account)
+router.use(...portalAuth, (req, res, next) => (req.actor.isAdmin || canSubscribe(req.actor.user.role)
+  ? next() : ResponseService.forbidden(res, "Only the Manufacturer can use sales orders")));
 
 /**
  * @swagger

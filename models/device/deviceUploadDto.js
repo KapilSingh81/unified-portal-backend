@@ -1,7 +1,6 @@
 export function parseDeviceUploadOptions(input = {}) {
   if (!input || typeof input !== "object") return null;
   const options = {
-    fk_device_type_id: Number(input.fk_device_type_id),
     fk_device_make_id: Number(input.fk_make_id),
     fk_device_model_id: Number(input.fk_model_id),
     fk_sim_type_id: Number(input.fk_sim_type_id),

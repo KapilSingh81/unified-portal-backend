@@ -112,14 +112,11 @@ router.post("/ExportDeviceList", requireStaffPermission(["/portal/inventory/uplo
  *         multipart/form-data:
  *           schema:
  *             type: object
- *             required: [file, fk_device_type_id, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
+ *             required: [file, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
  *             properties:
  *               file:
  *                 type: string
  *                 format: binary
- *               fk_device_type_id:
- *                 type: integer
- *                 example: 1
  *               fk_make_id:
  *                 type: integer
  *                 example: 1
@@ -167,14 +164,11 @@ router.post("/VerifyUploadDeviceData", requireStaffPermission(["/portal/inventor
  *         multipart/form-data:
  *           schema:
  *             type: object
- *             required: [file, fk_device_type_id, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
+ *             required: [file, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
  *             properties:
  *               file:
  *                 type: string
  *                 format: binary
- *               fk_device_type_id:
- *                 type: integer
- *                 example: 1
  *               fk_make_id:
  *                 type: integer
  *                 example: 1
@@ -221,7 +215,7 @@ router.post("/BulkUploadDevice", requireStaffPermission(["/portal/inventory/uplo
  *         application/json:
  *           schema:
  *             type: object
- *             required: [uid, imei, iccid, fk_device_type_id, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
+ *             required: [uid, imei, iccid, fk_make_id, fk_model_id, fk_sim_type_id, backend_id]
  *             properties:
  *               uid:
  *                 type: string
@@ -232,9 +226,6 @@ router.post("/BulkUploadDevice", requireStaffPermission(["/portal/inventory/uplo
  *               iccid:
  *                 type: string
  *                 example: "89910009012345678901"
- *               fk_device_type_id:
- *                 type: integer
- *                 example: 1
  *               fk_make_id:
  *                 type: integer
  *                 example: 1
@@ -266,6 +257,38 @@ router.post("/SingleUploadDevice", requireStaffPermission(["/portal/inventory/up
 router.post("/UpdateStockDevice",
   requireMenuPermission(["/portal/inventory/upload"], "can_edit"),
   ctrl.UpdateStockDevice);
+/**
+ * @swagger
+ * /api/Device/SetStockDeviceStatus:
+ *   post:
+ *     summary: Make an unassigned stock device active or inactive
+ *     description: An inactive device is not counted as stock and cannot be sent for an order.
+ *     tags: [Device]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [device_id, is_active]
+ *             properties:
+ *               device_id:
+ *                 type: integer
+ *                 example: 1
+ *               is_active:
+ *                 type: boolean
+ *                 example: false
+ *     responses:
+ *       200:
+ *         description: Status changed
+ *       409:
+ *         description: Device is assigned, fitted or already has this status
+ */
+router.post("/SetStockDeviceStatus",
+  requireMenuPermission(["/portal/inventory/upload"], "can_edit"),
+  ctrl.SetStockDeviceStatus);
 router.post("/DeleteStockDevice",
   requireMenuPermission(["/portal/inventory/upload"], "can_delete"),
   ctrl.DeleteStockDevice);

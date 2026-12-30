@@ -5,8 +5,6 @@ import * as ctrl from "../../controller/accountController/accountController.js";
 
 const router = Router();
 // Every user sees only their own account; the service checks buyer / seller for each call.
-// Not portalAuth: its view-only rule for a Manufacturer is for module pages, and here the Manufacturer
-// must save plans and UPI, accept payments and dispatch orders. The services check the role themselves.
 router.use(Auth, attachUserContext);
 
 /**

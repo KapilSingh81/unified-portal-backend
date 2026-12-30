@@ -33,9 +33,18 @@ export const checkDeviceBalance = async (targetUserId, actor) => {
       company_id: actor.companyId,
       user_id: userId,
       is_deleted: false,
+      is_active: true,
     },
   });
   return { availableCount: count };
+};
+
+/** Direct sale without an order: a Manufacturer sends only its own stock, and only to its direct users, not to those of a reseller. */
+const saleError = (from, to, actor) => {
+  if (actor.isAdmin) return null;
+  const same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+  return same(from.id, actor.userId) && same(to.parentId, actor.userId)
+    ? null : { status: 403, message: "You can sell only your own stock to your direct users" };
 };
 
 export const generateSales = async (dto, actor) => {
@@ -53,6 +62,8 @@ export const generateSales = async (dto, actor) => {
   if (!actor.isSuperAdmin && (fromUser.company_id !== actor.companyId || toUser.company_id !== actor.companyId)) {
     return { status: 403, message: "Users must belong to your company" };
   }
+  const notAllowed = saleError(fromUser, toUser, actor);
+  if (notAllowed) return notAllowed;
 
   return sequelize.transaction(async (transaction) => {
     const now = new Date();
@@ -81,7 +92,7 @@ export const generateSales = async (dto, actor) => {
     );
 
     const devices = await portal_device_master.findAll({
-      where: { company_id: actor.companyId, user_id: fromUser.id, is_deleted: false },
+      where: { company_id: actor.companyId, user_id: fromUser.id, is_deleted: false, is_active: true },
       limit: Number(dto.quantity),
       transaction,
     });
@@ -149,6 +160,8 @@ export const createSalesOrder = async (dto, actor) => {
   if (!actor.isSuperAdmin && (parent.company_id !== actor.companyId || client.company_id !== actor.companyId)) {
     return { status: 403, message: "Users must belong to your company" };
   }
+  const notAllowed = saleError(parent, client, actor);
+  if (notAllowed) return notAllowed;
 
   const autoPo = await generatePoNo();
   const now = new Date();

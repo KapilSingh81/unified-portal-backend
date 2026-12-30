@@ -30,6 +30,7 @@ const staffMay = (flag) => requireStaffPermission(["/portal/inventory/vehicles"]
  *         reg_date: { type: string, format: date, example: "2018-12-22" }
  *         fk_state_id: { type: integer, example: 9, description: "State_Master.StateId (State/StateList)" }
  *         is_commercial: { type: boolean, example: false, description: "If true, fitness_upto and permit_upto become required" }
+ *         overspeed_limit: { type: integer, nullable: true, minimum: 1, maximum: 200, example: 60, description: "km/h; overspeed alerts and report use it. Empty = no alerts" }
  *         owner_name: { type: string, example: ASHISH KUMAR SHARMA }
  *         owner_father_name: { type: string }
  *         owner_mobile: { type: string, example: "9876543210" }

@@ -37,6 +37,7 @@ export const getActivationInfo = async ({ device_imei, user_id }, actor) => {
 
   const used = await device_activation_request.count({ where: { fk_device_id: dev.device_id } });
   if (used > 0) return { status: 409, message: "This IMEI already used" };
+  if (!dev.is_active) return { status: 409, message: "This device is inactive" };
 
   return { status: 200, message: "This IMEI free for data entry", data: dev };
 };
@@ -52,6 +53,7 @@ export const addActivationInfo = async (dto, actor) => {
   }
 
   const existing = await device_activation_request.findOne({ where: { fk_device_id: dev.device_id } });
+  if (!existing && !dev.is_active) return { status: 409, message: "This device is inactive" };
   const now = new Date();
   const rcDoc = saveUploadedAsset(dto.rc_document_upload, "Profile", "RC", ".jpg");
   const aadharDoc = saveUploadedAsset(dto.aadhar_document_upload, "Profile", "AADHAR", ".jpg");

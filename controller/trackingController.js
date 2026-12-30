@@ -5,6 +5,7 @@ import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 import { userModel } from "../models/userModel.js";
 import ResponseService from "../utils/httpService.js";
 import { addDays, GRACE_DAYS, hideLive, isPlanOver, VALID_TILL_SQL } from "../utils/devicePlan.js";
+import { computeOverspeed, getOverspeedLimits, OVERSPEED_APPLY } from "../utils/overspeed.js";
 import { fillVehicleNames } from "../utils/vehicleName.js";
 import { ACTIVATION_APPLY, getDataStarts, later, sinceActivation } from "../utils/activationStart.js";
 import { fmt, formatDuration, getActor, getDistance, getSubtreeIds, toMs } from "../utils/helper.js";
@@ -19,7 +20,7 @@ import {
 import { computeIdle } from "./idleController.js";
 import { computeTrips } from "./tripController.js";
 
-const resolveScopeUserIds = async (req, requestedUserId = null, requestedCompanyId = null) => {
+export const resolveScopeUserIds = async (req, requestedUserId = null, requestedCompanyId = null) => {
     const actor = await getActor(req.userId);
     if (!actor) return null;
 
@@ -151,7 +152,7 @@ export const getLiveVehicles = async (req, res) => {
                     CONVERT(varchar(19), le.gps_time_stamp, 120) AS gps_time,
                     md.is_ac_enable,
                     md.is_door_enable,
-                    md.overspeed_limit,
+                    os.overspeed_limit,
                     ${VALID_TILL_SQL} AS valid_till,
                     act.activated_at, act.activated_odometer
              FROM customer_device cd
@@ -166,6 +167,7 @@ export const getLiveVehicles = async (req, res) => {
                  ORDER BY ar.id DESC
              ) fit
              ${ACTIVATION_APPLY}
+             ${OVERSPEED_APPLY}
              ${whereClause}
              ORDER BY vehicle_no ASC, cd.id ASC`,
             { replacements, type: QueryTypes.SELECT }
@@ -292,7 +294,7 @@ export const getLiveAlerts = async (req, res) => {
         }
 
         const filters = [
-            "(le.sos = 1 OR le.tampor = 1 OR (md.overspeed_limit > 0 AND le.speed > md.overspeed_limit))",
+            "(le.sos = 1 OR le.tampor = 1 OR (os.overspeed_limit > 0 AND le.speed > os.overspeed_limit))",
             `ISNULL(${VALID_TILL_SQL}, '9999-12-31') >= :planLimit`, // no live alerts once the plan is over
         ];
         filters.push("CONVERT(varchar(19), le.time_stamp, 120) >= act.activated_at"); // nothing from before the activation
@@ -305,12 +307,12 @@ export const getLiveAlerts = async (req, res) => {
         const rows = await sequelize.query(
             `SELECT TOP (50) cd.id, cd.id AS device_id, cd.vehicle_no,
                     le.latitude, le.longitude, le.location, le.speed,
-                    le.sos, le.tampor, md.overspeed_limit,
+                    le.sos, le.tampor, os.overspeed_limit,
                     CONVERT(varchar(19), le.time_stamp, 120) AS time
              FROM customer_device cd
              INNER JOIN tbl_last_eventdata le ON cd.id = le.fk_device_id
-             LEFT JOIN customer_device_meta_data md ON cd.id = md.fk_device_id
              ${ACTIVATION_APPLY}
+             ${OVERSPEED_APPLY}
              WHERE ${filters.join(" AND ")}
              ORDER BY le.time_stamp DESC`,
             { replacements, type: QueryTypes.SELECT }
@@ -321,7 +323,7 @@ export const getLiveAlerts = async (req, res) => {
             let alertType = "Overspeed";
             if (Number(r.sos) === 1) alertType = "SOS Panic Alert";
             else if (Number(r.tampor) === 1) alertType = "Tamper Alert";
-            else if (r.overspeed_limit) alertType = `Overspeed (${r.speed} km/h)`;
+            else if (r.overspeed_limit) alertType = `Overspeed (${r.speed} km/h, limit ${r.overspeed_limit})`;
 
             return {
                 device_id: Number(r.device_id),
@@ -405,6 +407,9 @@ export const getHistoryPlayback = async (req, res) => {
         const stoppages = computeStoppages(rows);
         const idleResult = computeIdle(rows, 0, { offset: 0, limit: 1000 });
 
+        const overspeedLimit = (await getOverspeedLimits([deviceId]))(deviceId);
+        const overspeed = computeOverspeed(rows, overspeedLimit, 0, { offset: 0, limit: 1000 });
+
         const trips = tripResult.events.map((t) => {
             const sec = Math.max(1, (toMs(t.to_time) - toMs(t.from_time)) / 1000);
             const avgSpeed = Number((Number(t.distance_km) / (sec / 3600)).toFixed(1));
@@ -424,7 +429,7 @@ export const getHistoryPlayback = async (req, res) => {
             t.end_location = locByTime.get(t.to_time) ?? null;
         }
 
-        // Combined chronological Stoppage + Idle events for the History Events tab
+        // Combined chronological Stoppage + Idle + Overspeed events for the History Events tab
         const events = [
             ...stoppages.map((s, idx) => ({
                 type: "stoppage",
@@ -451,6 +456,17 @@ export const getHistoryPlayback = async (req, res) => {
                     location: locByTime.get(ev.from_time) || null,
                 };
             }),
+            ...overspeed.events.map((ev, idx) => ({
+                type: "overspeed",
+                label: `Overspeed ${idx + 1} (max ${ev.max_speed} km/h)`,
+                from_time: ev.from_time,
+                to_time: ev.to_time,
+                duration: ev.duration,
+                duration_seconds: Math.round((toMs(ev.to_time) - toMs(ev.from_time)) / 1000),
+                latitude: ev.start_latitude,
+                longitude: ev.start_longitude,
+                location: locByTime.get(ev.from_time) || null,
+            })),
         ].sort((a, b) => toMs(a.from_time) - toMs(b.from_time));
 
         // 2. Valid coordinate points for map polyline, playback & Data Points table
@@ -490,6 +506,7 @@ export const getHistoryPlayback = async (req, res) => {
                 device_id: Number(device.id),
                 vehicle_no: device.vehicle_no,
                 imei: device.device_imei,
+                overspeed_limit: overspeedLimit,
             },
             summary: {
                 total_distance_km: fmt(totalDistanceKm),

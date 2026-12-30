@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
-import { master_device_make, master_device_make_model } from "../../models/index.js";
+import { account_device_plan, master_device_make, master_device_make_model, portal_device_master } from "../../models/index.js";
 
 export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pageNumber = 1, pageSize = 25 } = {}) => {
   const where = { is_deleted: false };
@@ -51,18 +51,36 @@ export const addDeviceMakeModel = async ({ device_model_name, fk_device_make_id 
 export const updateDeviceMakeModel = async ({ pk_device_model_id, device_model_name, fk_device_make_id }, userId) => {
   const existing = await master_device_make_model.findOne({ where: { pk_device_model_id, is_deleted: false } });
   if (!existing) return { status: 404, message: "Device model not found" };
-  // Not sent: the model keeps its make
-  const makeId = fk_device_make_id == null ? existing.fk_device_make_id : Number(fk_device_make_id);
-  if (makeId !== existing.fk_device_make_id) {
-    const make = Number.isInteger(makeId)
-      && await master_device_make.findOne({ where: { pk_device_make_id: makeId, is_deleted: false } });
-    if (!make) return { status: 400, message: "Valid device make is required" };
+  const name = String(device_model_name || "").trim();
+  if (!name) return { status: 400, message: "device_model_name is required" };
+  const dup = await master_device_make_model.findOne({
+    where: {
+      is_deleted: false,
+      pk_device_model_id: { [Op.ne]: existing.pk_device_model_id },
+      [Op.and]: sequelize.where(sequelize.fn("LOWER", sequelize.col("device_model_name")), name.toLowerCase()),
+    },
+  });
+  if (dup) return { status: 409, message: "Device model already exists" };
+
+  const modelId = existing.pk_device_model_id;
+  const makeId = Number(fk_device_make_id) || existing.fk_device_make_id; // not sent = keep the make
+  const makeChanged = makeId !== existing.fk_device_make_id;
+  if (makeChanged && !(await master_device_make.count({ where: { pk_device_make_id: makeId, is_deleted: false } }))) {
+    return { status: 400, message: "Device make not found" };
   }
-  await existing.update({
-    device_model_name: String(device_model_name || "").trim(),
-    fk_device_make_id: makeId,
-    UpdatedBy: userId || null,
-    UpdatedDate: new Date(),
+
+  const now = new Date();
+  await sequelize.transaction(async (transaction) => {
+    await existing.update({
+      device_model_name: name, fk_device_make_id: makeId, UpdatedBy: userId || null, UpdatedDate: now,
+    }, { transaction });
+    if (!makeChanged) return;
+    // Devices and plans save make and model together and are matched on both, so they get the new make too
+    await portal_device_master.update(
+      { fk_device_make_id: makeId, updated_by: userId || null, updated_date: now },
+      { where: { fk_device_model_id: modelId }, transaction }
+    );
+    await account_device_plan.update({ make_id: makeId }, { where: { model_id: modelId }, transaction });
   });
   return { status: 200, message: "Device model updated successfully", data: existing };
 };
