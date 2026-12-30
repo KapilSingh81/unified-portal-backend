@@ -8,6 +8,7 @@ import {
     idleReportController,
     idleDeviceDetailController,
 } from "../controller/idleController.js";
+import { overspeedDeviceDetailController, overspeedReportController } from "../controller/overspeedController.js";
 import { tripDeviceDetailController, tripReportController } from "../controller/tripController.js";
 import Auth from "../middleware/auth.js";
 import express from "express";
@@ -950,5 +951,65 @@ reportsRoutes.post("/durationDeviceDetail", Auth, durationDeviceDetailController
  *         description: Server error
  */
 reportsRoutes.post("/dayWiseDurationReport", Auth, dayWiseDurationReportController);
+
+/**
+ * @swagger
+ * /api/report/overspeedReports:
+ *   post:
+ *     summary: Overspeed summary per device, against the speed limit saved in Vehicle Master
+ *     tags: [Reports]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId, fromDate, toDate]
+ *             properties:
+ *               userId: { type: string, format: uuid }
+ *               deviceId: { type: array, items: { type: integer }, example: [15], description: "Optional. If omitted, all devices of the user" }
+ *               timeDuration: { type: number, default: 0, description: "Minimum overspeed duration in minutes" }
+ *               fromDate: { type: string, example: "2026-12-30 00:00:00" }
+ *               toDate: { type: string, example: "2026-12-30 23:59:59" }
+ *     responses:
+ *       200: { description: "devices (limit, count, duration, max speed) and vehicles_without_limit" }
+ *       400: { description: Validation error }
+ *       403: { description: Access denied }
+ *       404: { description: No device found }
+ */
+reportsRoutes.post("/overspeedReports", Auth, overspeedReportController);
+
+/**
+ * @swagger
+ * /api/report/overspeedDeviceDetail:
+ *   post:
+ *     summary: Overspeed events of one device (start and end time/place, duration, distance, max speed), paginated
+ *     tags: [Reports]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [userId, deviceId, fromDate, toDate]
+ *             properties:
+ *               userId: { type: string, format: uuid }
+ *               deviceId: { type: array, items: { type: integer }, example: [15], description: Exactly one device id }
+ *               timeDuration: { type: number, default: 0 }
+ *               page: { type: integer, default: 1 }
+ *               limit: { type: integer, default: 50, description: Events per page (max 200) }
+ *               fromDate: { type: string, example: "2026-12-30 00:00:00" }
+ *               toDate: { type: string, example: "2026-12-30 23:59:59" }
+ *     responses:
+ *       200: { description: Overspeed events }
+ *       400: { description: Validation error }
+ *       403: { description: Access denied }
+ *       404: { description: No device found }
+ */
+reportsRoutes.post("/overspeedDeviceDetail", Auth, overspeedDeviceDetailController);
 
 export default reportsRoutes;

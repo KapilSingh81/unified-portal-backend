@@ -27,6 +27,8 @@ export const master_vehicle = sequelize.define(
     /* State_Master.StateId (column added by sql/device/add-vehicle-master-state.sql) */
     fk_state_id: { type: DataTypes.INTEGER, allowNull: true },
     is_commercial: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    /* km/h; null = no overspeed alerts (column added by sql/device/add-vehicle-overspeed-limit.sql) */
+    overspeed_limit: { type: DataTypes.INTEGER, allowNull: true },
 
     /* Owner details */
     owner_name: { type: DataTypes.STRING(150), allowNull: false },

@@ -10,6 +10,7 @@ import {
 import { asOwner, resolveAccessibleUserIds, worksForOwner } from "../../middleware/portalAuth.js";
 import { parseExcelRows } from "../../utils/portalHelpers.js";
 import { communicationDeviceName, withCommunicationDevices } from "../communicationService/communicationService.js";
+import { productIdForModel } from "./deviceProductService.js";
 import { verifySimWithTaisys } from "../../utils/taisysClient.js";
 
 const TAISYS_SIM_TYPE = 1; // sim_integrator_master.integrator_code
@@ -33,12 +34,10 @@ export async function validateDeviceUploadOptions(options) {
     `SELECT 1 AS valid
        FROM master_device_make_model model
        JOIN master_device_make make ON make.pk_device_make_id = model.fk_device_make_id
-       CROSS JOIN store_device_subcategory product
        CROSS JOIN sim_integrator_master sim
        CROSS JOIN Backend_Master backend
       WHERE model.pk_device_model_id = :fk_device_model_id AND model.is_deleted = 0
         AND make.pk_device_make_id = :fk_device_make_id AND make.is_deleted = 0
-        AND product.pk_device_subcategory_id = :fk_device_type_id AND product.IsDeleted = 0
         AND sim.integrator_code = :fk_sim_type_id AND backend.BackendId = :fk_backend_id`,
     { replacements: options, type: QueryTypes.SELECT }
   );
@@ -59,6 +58,37 @@ export async function singleUploadDevice(input, options, actor) {
   return addDevice({ ...fields, ...options }, actor, { newStock: true });
 }
 
+/** Own stock that is not assigned to anyone. */
+async function stockScope(deviceId, actor) {
+  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(asOwner(actor));
+  return {
+    device_id: deviceId, is_deleted: false, assigned_by_user_id: null,
+    ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
+    ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
+  };
+}
+
+/** An inactive device stays in the list but is not counted as stock, so it cannot be sent for an order. */
+export async function setStockDeviceStatus(input, actor) {
+  const { device_id: deviceId, is_active: isActive } = input ?? {};
+  if (!Number.isSafeInteger(deviceId) || deviceId < 1) return { status: 400, message: "Invalid device ID" };
+  if (typeof isActive !== "boolean") return { status: 400, message: "is_active must be true or false" };
+
+  const scope = await stockScope(deviceId, actor);
+  if (await device_activation_request.count({ where: { fk_device_id: deviceId } })) {
+    return { status: 409, message: "This device is linked to a fitment record" };
+  }
+  // The scope inside the UPDATE stops a device that was sent to someone a moment ago
+  const [updated] = await portal_device_master.update(
+    { is_active: isActive, updated_by: actor.userId, updated_date: new Date() },
+    { where: { ...scope, is_active: !isActive } }
+  );
+  if (updated !== 1) {
+    return { status: 409, message: `Only an unassigned ${isActive ? "inactive" : "active"} device in your inventory can be made ${isActive ? "active" : "inactive"}. Refresh the list` };
+  }
+  return { status: 200, message: `Device is now ${isActive ? "active" : "inactive"}` };
+}
+
 export async function changeStockDevice(input, actor, options = null) {
   const deviceId = input?.device_id;
   if (!Number.isSafeInteger(deviceId) || deviceId < 1) return { status: 400, message: "Invalid device ID" };
@@ -66,12 +96,7 @@ export async function changeStockDevice(input, actor, options = null) {
   const fields = options ? stockIdentifiers(input) : null;
   if (options && !fields) return { status: 400, message: "Check UID, IMEI and ICCID format" };
 
-  const allowed = actor.isAdmin ? null : await resolveAccessibleUserIds(asOwner(actor));
-  const scope = {
-    device_id: deviceId, is_active: true, is_deleted: false, assigned_by_user_id: null,
-    ...(actor.isSuperAdmin ? {} : { company_id: actor.companyId }),
-    ...(allowed ? { user_id: { [Op.in]: allowed } } : {}),
-  };
+  const scope = { ...(await stockScope(deviceId, actor)), is_active: true };
 
   // A changed Taisys ICCID gets fresh SIM details, or blank ones when Taisys does not confirm it; fetched before the transaction so no lock waits on Taisys.
   let simDetails = {};
@@ -102,14 +127,20 @@ export async function changeStockDevice(input, actor, options = null) {
     const changes = fields
       ? { ...fields, ...options, updated_by: actor.userId, updated_date: now }
       : { is_deleted: true, is_active: false, deleted_by: actor.userId, updated_date: now };
-    const update = () => portal_device_master.update(changes, {
-      where: { ...scope, user_id: device.user_id, updated_date: device.updated_date }, transaction,
-    });
+    const sameModel = fields && Number(device.fk_device_model_id) === options.fk_device_model_id;
+    const update = async () => {
+      if (fields && !(sameModel && device.fk_device_type_id)) {
+        changes.fk_device_type_id = await productIdForModel(options.fk_device_model_id, transaction);
+      }
+      return portal_device_master.update(changes, {
+        where: { ...scope, user_id: device.user_id, updated_date: device.updated_date }, transaction,
+      });
+    };
     const newImei = fields && fields.imei !== device.imei;
     const [updated] = newImei
       ? await withCommunicationDevices([{
           imei: fields.imei, sim_no: fields.iccid,
-          device_name: await communicationDeviceName({ modelId: options.fk_device_model_id, productId: options.fk_device_type_id }),
+          device_name: await communicationDeviceName({ modelId: options.fk_device_model_id, productId: sameModel ? device.fk_device_type_id : null }),
         }], update)
       : await update();
     if (updated !== 1) return unavailable;
@@ -202,7 +233,7 @@ export const addDevice = async (dto, actor, { newStock = false } = {}) => {
         company_id: targetCompanyId,
         user_id: ownerUserId,
         assigned_by_user_id: newStock ? null : actor.userId,
-        fk_device_type_id: dto.fk_device_type_id ?? null,
+        fk_device_type_id: dto.fk_device_type_id ?? (dto.fk_device_model_id ? await productIdForModel(dto.fk_device_model_id, transaction) : null),
         fk_device_make_id: dto.fk_device_make_id ?? null,
         fk_device_model_id: dto.fk_device_model_id ?? null,
         fk_sim_type_id: dto.fk_sim_type_id ?? null,
@@ -272,9 +303,9 @@ const fetchSimDetails = async (items) => {
 };
 
 export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
-  const { fk_device_type_id, fk_make_id, fk_model_id, fk_sim_type_id, backend_id } = params;
-  if (!fk_device_type_id || !fk_make_id || !fk_model_id || !fk_sim_type_id || !backend_id) {
-    return { status: 400, message: "Device type, make, model, sim type and backend are required" };
+  const { fk_make_id, fk_model_id, fk_sim_type_id, backend_id } = params;
+  if (!fk_make_id || !fk_model_id || !fk_sim_type_id || !backend_id) {
+    return { status: 400, message: "Device make, model, sim type and backend are required" };
   }
 
   const rows = parseExcelRows(fileBuffer);
@@ -288,7 +319,6 @@ export const verifyUploadDeviceData = async (fileBuffer, params, actor) => {
     ref_no: String(r[3] ?? "").trim(),
     company_id: params.company_id && actor.isSuperAdmin ? params.company_id : actor.companyId,
     user_id: stockOwnerId(actor, params.user_id),
-    fk_device_type_id: Number(fk_device_type_id),
     fk_device_make_id: Number(fk_make_id),
     fk_device_model_id: Number(fk_model_id),
     fk_sim_type_id: Number(fk_sim_type_id),
@@ -346,10 +376,11 @@ export const bulkUploadDevice = async (fileBuffer, params, actor) => {
   }
 
   const now = new Date();
-  const device_name = await communicationDeviceName({ modelId: params.fk_model_id, productId: params.fk_device_type_id });
+  const device_name = await communicationDeviceName({ modelId: params.fk_model_id });
   const onServer = validRows.map(({ imei, iccid }) => ({ imei, device_name, sim_no: iccid }));
   const createdDevices = await withCommunicationDevices(onServer, () => sequelize.transaction(async (transaction) => {
     const list = [];
+    const productId = await productIdForModel(Number(params.fk_model_id), transaction);
     for (const item of validRows) {
       const dev = await portal_device_master.create(
         {
@@ -360,7 +391,7 @@ export const bulkUploadDevice = async (fileBuffer, params, actor) => {
           company_id: item.company_id,
           user_id: item.user_id,
           assigned_by_user_id: null,
-          fk_device_type_id: item.fk_device_type_id,
+          fk_device_type_id: productId,
           fk_device_make_id: item.fk_device_make_id,
           fk_device_model_id: item.fk_device_model_id,
           fk_sim_type_id: item.fk_sim_type_id,

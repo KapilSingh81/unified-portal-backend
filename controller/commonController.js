@@ -9,7 +9,7 @@ import ResponseService from "../utils/httpService.js";
 import { fillVehicleNames } from "../utils/vehicleName.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
-import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, isViewOnlyInModules, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
+import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, canSubscribe, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
@@ -75,18 +75,18 @@ export const moduleDDList = async (req, res) => {
 /** Extra user filter for the dropdowns of the modules: a Manufacturer picks only from its internal Staff. */
 const moduleUserFilter = async (userId) => {
     const actor = await getActor(userId);
-    if (!actor || actor.isAdmin || !isViewOnlyInModules(actor.user.role)) return {};
+    if (!actor || actor.isAdmin || !canSubscribe(actor.user.role)) return {};
     return { role_id: { [Op.in]: await roleIdsWhere(actor.user.company_id, isInternalStaffRole) } };
 };
 
 /**
- * Resellers and customers of the Manufacturer this user works for; the usual module filter for everyone else.
+ * Resellers and customers of the Manufacturer, for itself and for the user that works for it; the usual module filter for everyone else.
  * ownerIdOf: getOwnerId (Staff: stock, vehicle, driver) or getFitmentOwnerId (Technician: fitment).
  */
 const workUserFilter = async (userId, ownerIdOf) => {
     const actor = await getActor(userId);
     const ownerId = actor && !actor.isAdmin ? await ownerIdOf(actor.user) : userId;
-    if (!actor || ownerId === actor.user.id) return moduleUserFilter(userId);
+    if (!actor || (ownerId === actor.user.id && (actor.isAdmin || !canSubscribe(actor.user.role)))) return moduleUserFilter(userId);
     return { parentId: ownerId, role_id: { [Op.in]: await roleIdsWhere(actor.user.company_id, isExternalRole) } };
 };
 

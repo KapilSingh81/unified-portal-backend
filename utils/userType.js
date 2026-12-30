@@ -62,9 +62,6 @@ export const roleCategoryOf = (role) => role?.user_category ?? TYPE_CATEGORY[toT
 /** Only a Manufacturer sees and buys module subscriptions. */
 export const canSubscribe = (role) => roleTypeOf(role) === USER_TYPES.MANUFACTURER;
 
-/** In the modules a Manufacturer only looks at the data of its users; its staff adds and changes it. System Setup is not affected. */
-export const isViewOnlyInModules = canSubscribe;
-
 /** The role type Staff itself, not Accountant, Technician or another internal role. */
 export const isInternalStaffRole = (role) =>
     toType(role?.rolename) === USER_TYPES.STAFF && roleCategoryOf(role) === 'INTERNAL';

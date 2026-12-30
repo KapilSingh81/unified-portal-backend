@@ -106,6 +106,10 @@ router.post("/AddDeviceMakeModelMaster", ctrl.AddDeviceMakeModelMaster);
  *               device_model_name:
  *                 type: string
  *                 example: FMB920
+ *               fk_device_make_id:
+ *                 type: integer
+ *                 description: Optional new make; the devices and plans of this model get it too
+ *                 example: 1
  *     responses:
  *       200:
  *         description: Device model updated successfully

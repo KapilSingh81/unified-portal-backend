@@ -44,6 +44,7 @@ const buildRecord = (dto) => {
     reg_date: toDateOnly(dto.reg_date),
     fk_state_id: Number(dto.fk_state_id) > 0 ? Number(dto.fk_state_id) : null,
     is_commercial: dto.is_commercial === true || dto.is_commercial === "true" || dto.is_commercial === 1,
+    overspeed_limit: clean(dto.overspeed_limit) ? Number(dto.overspeed_limit) : null,
 
     owner_name: clean(dto.owner_name),
     owner_father_name: orNull(dto.owner_father_name),
@@ -90,6 +91,11 @@ const buildRecord = (dto) => {
   if (!/^[A-Z0-9]{5,30}$/.test(data.engine_no)) return { error: "Invalid engine number" };
   if (!FUEL_TYPES.includes(data.fuel_type)) return { error: `Fuel type must be one of: ${FUEL_TYPES.join(", ")}` };
   if (data.owner_mobile && !/^[6-9]\d{9}$/.test(data.owner_mobile)) return { error: "Invalid owner mobile number" };
+
+  const limit = data.overspeed_limit;
+  if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= 200)) {
+    return { error: "Overspeed limit must be a whole number from 1 to 200 km/h" };
+  }
 
   const today = new Date().toISOString().slice(0, 10);
   if (data.reg_date > today) return { error: "Registration date cannot be in the future" };
