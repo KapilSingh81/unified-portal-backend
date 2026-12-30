@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
-import { master_device_make_model } from "../../models/index.js";
+import { master_device_make, master_device_make_model } from "../../models/index.js";
 
 export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pageNumber = 1, pageSize = 25 } = {}) => {
   const where = { is_deleted: false };
@@ -48,11 +48,19 @@ export const addDeviceMakeModel = async ({ device_model_name, fk_device_make_id 
   return { status: 201, message: "Device model added successfully", data: row };
 };
 
-export const updateDeviceMakeModel = async ({ pk_device_model_id, device_model_name }, userId) => {
+export const updateDeviceMakeModel = async ({ pk_device_model_id, device_model_name, fk_device_make_id }, userId) => {
   const existing = await master_device_make_model.findOne({ where: { pk_device_model_id, is_deleted: false } });
   if (!existing) return { status: 404, message: "Device model not found" };
+  // Not sent: the model keeps its make
+  const makeId = fk_device_make_id == null ? existing.fk_device_make_id : Number(fk_device_make_id);
+  if (makeId !== existing.fk_device_make_id) {
+    const make = Number.isInteger(makeId)
+      && await master_device_make.findOne({ where: { pk_device_make_id: makeId, is_deleted: false } });
+    if (!make) return { status: 400, message: "Valid device make is required" };
+  }
   await existing.update({
     device_model_name: String(device_model_name || "").trim(),
+    fk_device_make_id: makeId,
     UpdatedBy: userId || null,
     UpdatedDate: new Date(),
   });
