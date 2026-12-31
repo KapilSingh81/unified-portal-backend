@@ -108,6 +108,9 @@ menuRouter.post('/create', Auth, Create);
  *     summary: List of menus of active modules (each menu includes its icon)
  *     tags: [Menu]
  *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *       - in: query
  *         name: module_id
  *         schema:

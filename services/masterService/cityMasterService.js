@@ -1,10 +1,10 @@
-import { Op, QueryTypes } from "sequelize";
-import { sequelize } from "../../config/db.config.js";
+import { Op } from "sequelize";
 import { district_master } from "../../models/index.js";
+import { queryPage } from "../../utils/listPaging.js";
 
-export const getCityList = async ({ StateId = 0 } = {}) => {
+export const getCityList = async ({ StateId = 0 } = {}, paging = null) => {
   const stateFilter = Number(StateId) > 0 ? "AND d.pk_state_id = :stateId" : "";
-  return sequelize.query(
+  return queryPage(
     `SELECT d.district_id AS city_id,
             d.district_name AS city_name,
             d.pk_state_id AS pk_state_id,
@@ -12,9 +12,9 @@ export const getCityList = async ({ StateId = 0 } = {}) => {
             s.StateName AS state_name
      FROM district_master d
      LEFT JOIN State_Master s ON d.pk_state_id = s.StateId
-     WHERE d.status_id = 1 ${stateFilter}
-     ORDER BY d.district_name ASC`,
-    { replacements: { stateId: Number(StateId) }, type: QueryTypes.SELECT }
+     WHERE d.status_id = 1 ${stateFilter}`,
+    { orderBy: "city_name, city_id", searchIn: ["city_name", "state_name"], replacements: { stateId: Number(StateId) } },
+    paging
   );
 };
 

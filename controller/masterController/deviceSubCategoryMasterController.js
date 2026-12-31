@@ -1,11 +1,12 @@
 import ResponseService from "../../utils/httpService.js";
+import { readPaging } from "../../utils/listPaging.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/masterService/deviceSubCategoryMasterService.js";
 
 /** Lists device subcategories. */
 export const GetDeviceSubCategoryList = async (req, res) => {
   try {
-    return ResponseService.success(res, "Device subcategories fetched successfully", await svc.getDeviceSubCategoryList(req.body));
+    return ResponseService.success(res, "Device subcategories fetched successfully", await svc.getDeviceSubCategoryList(req.body, readPaging(req.body)));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

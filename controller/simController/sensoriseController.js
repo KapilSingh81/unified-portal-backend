@@ -1,4 +1,5 @@
 import ResponseService from "../../utils/httpService.js";
+import { readPaging } from "../../utils/listPaging.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/simService/sensoriseService.js";
 
@@ -181,7 +182,7 @@ export const UpdateCommercialActivationStatus = async (req, res) => {
 /** Lists Sensorise commercial activation records. */
 export const GetCommercialActivationList = async (req, res) => {
   try {
-    return ResponseService.success(res, "Commercial activations fetched", await svc.getCommercialActivationList(req.actor));
+    return ResponseService.success(res, "Commercial activations fetched", await svc.getCommercialActivationList(req.actor, readPaging(req.query)));
   } catch (err) {
     return ResponseService.error(res, err.message);
   }

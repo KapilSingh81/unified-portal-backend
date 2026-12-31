@@ -1,5 +1,5 @@
 import bcrypt from "bcrypt";
-import { Op, QueryTypes, fn, col, where as sqlWhere } from "sequelize";
+import { Op, QueryTypes, fn, col, literal, where as sqlWhere } from "sequelize";
 import { sequelize } from "../config/db.config.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid, isNonEmpty } from "../utils/validate.js";
@@ -10,6 +10,7 @@ import {
 } from "../models/index.js";
 import { userPermissionMappingModel } from "../models/userPermissionModel.js";
 import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
+import { containsPattern, findPage, readPaging } from "../utils/listPaging.js";
 import { saveUploadedAsset } from "../utils/portalHelpers.js";
 import {
     allowedTypesFor, canAssignRole, canGiveModules, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
@@ -229,14 +230,29 @@ const List = async (req, res) => {
             ];
         }
 
-        const users = await userModel.findAll({
+        const paging = readPaging(req.query);
+        const searchIn = ['user_name', '$company.name$', '$role.name$', '$role.rolename$'];
+        if (paging?.searchText) {
+            const like = { [Op.like]: containsPattern(paging.searchText) };
+            const matchingParents = await userModel.findAll({
+                where: sqlWhere(fn('CONCAT', col('first_name'), ' ', col('last_name')), like), attributes: ['id'], raw: true,
+            });
+            searchIn.push(
+                sqlWhere(fn('CONCAT', col('user_master.first_name'), ' ', col('user_master.last_name')), like),
+                { parentId: { [Op.in]: matchingParents.map((p) => p.id) } },
+            );
+        }
+        const result = await findPage(userModel, {
             where,
             attributes: SAFE_ATTRS,
             include: INCLUDE,
-            order: [['first_name', 'ASC'], ['user_name', 'ASC']],
-        });
-        // Own row on top
-        if (withSelf) users.sort((a, b) => (b.id === actor.user.id) - (a.id === actor.user.id));
+            order: [
+                // Own row on top
+                ...(withSelf ? [[literal(`CASE WHEN [user_master].[id] = ${sequelize.escape(actor.user.id)} THEN 0 ELSE 1 END`), 'ASC']] : []),
+                ['first_name', 'ASC'], ['user_name', 'ASC'], ['id', 'ASC'],
+            ],
+        }, paging, searchIn);
+        const users = paging ? result.data : result;
         const parentIds = [...new Set(users.map((u) => u.parentId).filter(Boolean))];
         const parents = parentIds.length
             ? await userModel.findAll({
@@ -267,7 +283,7 @@ const List = async (req, res) => {
             return row;
         });
 
-        return ResponseService.success(res, 'Success', data);
+        return ResponseService.success(res, 'Success', paging ? { ...result, data } : data);
     } catch (error) {
         return ResponseService.error(res, error.message);
     }

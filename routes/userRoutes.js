@@ -114,6 +114,9 @@ userRouter.post('/create', Auth, Create);
  *     security:
  *       - bearerAuth: []
  *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *       - in: query
  *         name: company_id
  *         schema:

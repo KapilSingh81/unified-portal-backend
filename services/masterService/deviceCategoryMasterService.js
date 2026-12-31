@@ -1,9 +1,12 @@
 import { Op, Transaction } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { store_device_category, store_device_subcategory } from "../../models/index.js";
+import { findPage } from "../../utils/listPaging.js";
 
-export const getDeviceCategoryList = async () =>
-  store_device_category.findAll({ where: { IsDeleted: 0 }, raw: true });
+export const getDeviceCategoryList = async (paging = null) =>
+  findPage(store_device_category, {
+    where: { IsDeleted: 0 }, order: [["pk_device_category_id", "ASC"]], raw: true,
+  }, paging, ["device_category_name"]);
 
 export const addDeviceCategory = async ({ device_category_name }) => {
   const name = String(device_category_name || "").trim();

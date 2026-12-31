@@ -1,11 +1,12 @@
 import ResponseService from "../../utils/httpService.js";
+import { readPaging } from "../../utils/listPaging.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/masterService/stateMasterService.js";
 
 /** Fetches all active states. */
-export const StateList = async (_req, res) => {
+export const StateList = async (req, res) => {
   try {
-    const data = await svc.getStateList();
+    const data = await svc.getStateList(readPaging(req.query));
     return ResponseService.success(res, "States fetched successfully", data);
   } catch (err) {
     return ResponseService.error(res, err.message);

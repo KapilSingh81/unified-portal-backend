@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { findPage, readPaging } from "../utils/listPaging.js";
 import { isUuid, isNonEmpty, isBool } from "../utils/validate.js";
 import { reportsMasterModel } from "../models/reportsModel.js";
 
@@ -21,7 +22,9 @@ const List = async (req, res) => {
             where.status = status.toLowerCase() === 'true';
         }
 
-        const reports = await reportsMasterModel.findAll({ where, order: [["name", "ASC"]] });
+        const reports = await findPage(
+            reportsMasterModel, { where, order: [["name", "ASC"], ["id", "ASC"]] }, readPaging(req.query), ["name", "url"],
+        );
         return ResponseService.success(res, "Success", reports);
     } catch (error) {
         return ResponseService.error(res, error.message);

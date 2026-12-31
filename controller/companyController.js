@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { findPage, readPaging } from "../utils/listPaging.js";
 import { companyModel } from "../models/companyModel.js";
 
 const normalizeCode = (code) => {
@@ -42,12 +43,13 @@ const Create = async (req, res) => {
     }
 };
 
+/** One page with { pageNo, pageSize, searchText }, else every row. */
 const List = async (req, res) => {
     try {
-        const companies = await companyModel.findAll({
+        const companies = await findPage(companyModel, {
             where: { is_deleted: false },
             order: [['id', 'DESC']],
-        });
+        }, readPaging(req.query), ['name', 'code']);
         return ResponseService.success(res, 'Success', companies);
     } catch (error) {
         return ResponseService.error(res, error.message);

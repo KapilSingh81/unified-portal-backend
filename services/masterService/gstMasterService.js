@@ -1,6 +1,7 @@
 import { Op, Transaction } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { Master_GST, store_device_subcategory } from "../../models/index.js";
+import { findPage, mapRows } from "../../utils/listPaging.js";
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -15,8 +16,11 @@ export const gstSplit = ({ CGST, SGST, IGST }) => {
   return { cgst: half, sgst: round2(igst - half), igst };
 };
 
-export const getGstList = async () =>
-  (await Master_GST.findAll({ where: { IsDeleted: false }, raw: true })).map((row) => ({ ...row, IGST: gstSplit(row).igst }));
+export const getGstList = async (paging = null) =>
+  mapRows(
+    await findPage(Master_GST, { where: { IsDeleted: false }, order: [["Pk_gst_id", "ASC"]], raw: true }, paging, ["GST_NAME", "HSN_CODE"]),
+    (rows) => rows.map((row) => ({ ...row, IGST: gstSplit(row).igst })),
+  );
 
 export const createGst = async ({ GST_NAME, HSN_CODE, CGST, SGST, IGST, EFF_DATE }) => {
   const hsn = String(HSN_CODE || "").trim();

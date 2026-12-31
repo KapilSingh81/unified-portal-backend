@@ -213,8 +213,9 @@ export const activationRequestList = async (dto = {}, actor, { exportAll = false
 
   const search = String(dto.SearchTerm || "").trim();
   if (search) {
-    filters.push("(d.imei LIKE :q OR d.iccid LIKE :q OR d.uid LIKE :q OR ar.vehicle_no LIKE :q OR ar.permit_holder_name LIKE :q)");
+    filters.push("(d.imei LIKE :q OR d.iccid LIKE :q OR d.uid LIKE :q OR ar.vehicle_no LIKE :q OR ar.permit_holder_name LIKE :q OR CAST(ar.id AS varchar(20)) = :requestId)");
     replacements.q = `%${search}%`;
+    replacements.requestId = search;
   }
   const whereSql = filters.join(" AND ");
 

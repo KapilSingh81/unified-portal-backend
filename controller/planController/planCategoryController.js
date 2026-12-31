@@ -1,4 +1,5 @@
 import ResponseService from "../../utils/httpService.js";
+import { readPaging } from "../../utils/listPaging.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/planService/planCategoryService.js";
 
@@ -6,10 +7,10 @@ import * as svc from "../../services/planService/planCategoryService.js";
 export const GetPlanCategoryList = async (req, res) => {
   try {
     if (!req.actor.isAdmin) {
-      const data = await svc.getPlanCategoryListByUserId(req.actor);
+      const data = await svc.getPlanCategoryListByUserId(req.actor, readPaging(req.query));
       return ResponseService.success(res, "Plan categories fetched successfully", data);
     }
-    const data = await svc.getPlanCategoryList();
+    const data = await svc.getPlanCategoryList(readPaging(req.query));
     return ResponseService.success(res, "Plan categories fetched successfully", data);
   } catch (err) {
     return ResponseService.error(res, err.message);

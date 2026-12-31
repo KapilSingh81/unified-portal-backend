@@ -29,12 +29,14 @@ import notificationRouter from "./routes/notificationRoutes.js";
 import portalRouter from "./routes/portalRoutes.js";
 import { MyMenus } from "./controller/portelMenuContoller.js";
 import Auth from "./middleware/auth.js";
+import pagingParams from "./middleware/pagingParams.js";
 import { startLiveDataPoller } from "./services/trackingService/liveDataService.js";
 
 const app = express();
 
 // Fitment sends up to 5 base64 JPEGs (3 MB each); the 100 KB default rejects them with 413.
 app.use(express.json({ limit: "25mb" }));
+app.use(pagingParams);
 app.use(cors());
 // Swagger search box: filters by path, method, summary or tag. Browser Ctrl+F cannot match a full
 // path because Swagger UI puts an invisible zero-width space before every "/" it displays.

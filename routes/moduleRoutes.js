@@ -19,6 +19,10 @@ const moduleRouter = express.Router();
  *     tags: [Module]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: List of modules

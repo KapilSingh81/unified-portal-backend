@@ -1,12 +1,13 @@
 import { Op } from "sequelize";
 import { State_Master } from "../../models/index.js";
+import { findPage } from "../../utils/listPaging.js";
 
-export const getStateList = async () =>
-  State_Master.findAll({
+export const getStateList = async (paging = null) =>
+  findPage(State_Master, {
     where: { IsDeleted: 0 },
-    order: [["StateName", "ASC"]],
+    order: [["StateName", "ASC"], ["StateId", "ASC"]],
     raw: true,
-  });
+  }, paging, ["StateName"]);
 
 export const addState = async ({ StateName, CreatedBy }) => {
   const name = String(StateName || "").trim();

@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { findPage, readPaging } from "../utils/listPaging.js";
 import { isNonEmpty } from "../utils/validate.js";
 import { menuModel, moduleModel } from "../models/index.js";
 
@@ -44,14 +45,14 @@ const List = async (req, res) => {
             if (!(module_id)) return ResponseService.badRequest(res, 'Invalid module id');
             where.module_id = module_id;
         }
-        const menus = await menuModel.findAll({
+        const menus = await findPage(menuModel, {
             where,
             include: [{
                 model: moduleModel, as: 'module', attributes: ['id', 'name'], required: true,
                 where: { is_deleted: false, status: true },
             }],
-            order: [['name', 'ASC']],
-        });
+            order: [['name', 'ASC'], ['id', 'ASC']],
+        }, readPaging(req.query), ['name', 'url', '$module.name$']);
         return ResponseService.success(res, 'Success', menus);
     } catch (error) {
         return ResponseService.error(res, error.message);

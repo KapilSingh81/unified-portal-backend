@@ -11,7 +11,7 @@ export const getDeviceMakeList = async ({ searchText = "", pageNumber = 1, pageS
   const limit = Math.max(1, Math.min(200, Number(pageSize) || 25));
   const { count, rows } = await master_device_make.findAndCountAll({
     where,
-    order: [["CreatedDate", "DESC"]],
+    order: [["CreatedDate", "DESC"], ["pk_device_make_id", "DESC"]],
     offset: (page - 1) * limit,
     limit,
     raw: true,

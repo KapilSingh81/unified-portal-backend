@@ -13,6 +13,9 @@ const reportMasterRoutes = express.Router();
  *     security:
  *       - bearerAuth: []
  *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *       - in: query
  *         name: status
  *         schema:

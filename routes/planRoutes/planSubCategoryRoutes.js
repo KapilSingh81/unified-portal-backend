@@ -20,6 +20,10 @@ router.use(...portalAuth);
  *     tags: [Plan SubCategory]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: Plan subcategories fetched successfully

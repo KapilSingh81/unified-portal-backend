@@ -22,6 +22,10 @@ router.use(...portalAuth);
  *     tags: [State Master]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: States fetched successfully
@@ -111,6 +115,13 @@ router.post("/UpdateState", requireMenuPermission(["/portal/fitment/states"], "c
  *           schema:
  *             type: object
  *             properties:
+ *               pageNo:
+ *                 type: integer
+ *                 description: "Page to load. Left out: every row as a plain array"
+ *               pageSize:
+ *                 type: integer
+ *               searchText:
+ *                 type: string
  *               StateId:
  *                 type: integer
  *                 example: 1

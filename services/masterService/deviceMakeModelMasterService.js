@@ -8,7 +8,8 @@ export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pa
     where.fk_device_make_id = Number(deviceMakeId);
   }
   if (searchText && String(searchText).trim()) {
-    where.device_model_name = { [Op.like]: `%${String(searchText).trim()}%` };
+    const like = { [Op.like]: `%${String(searchText).trim()}%` };
+    where[Op.or] = [{ device_model_name: like }, { "$make.device_make_name$": like }];
   }
   const page = Math.max(1, Number(pageNumber) || 1);
   const limit = Math.max(1, Math.min(200, Number(pageSize) || 25));
@@ -16,7 +17,7 @@ export const getDeviceMakeModelList = async ({ deviceMakeId, searchText = "", pa
     where,
     include: [{ association: "make", attributes: [], required: false }],
     attributes: { include: [[sequelize.col("make.device_make_name"), "device_make_name"]] },
-    order: [["CreatedDate", "DESC"]],
+    order: [["CreatedDate", "DESC"], ["pk_device_model_id", "DESC"]],
     offset: (page - 1) * limit,
     limit,
     raw: true,

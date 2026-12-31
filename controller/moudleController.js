@@ -1,6 +1,7 @@
 import { Op } from "sequelize";
 import { moduleModel, menuModel, roleModel } from "../models/index.js";
 import ResponseService from "../utils/httpService.js";
+import { findPage, readPaging } from "../utils/listPaging.js";
 import { isUuid, isNonEmpty } from "../utils/validate.js";
 
 const ADMIN_ROLES = ['admin', 'super admin', 'superadmin'];
@@ -13,7 +14,7 @@ const isAdminRole = async (roleId) => {
 const List = async (req, res) => {
     try {
         const where = { is_deleted: false };
-        const modules = await moduleModel.findAll({ where, order: [["name", "ASC"]] });
+        const modules = await findPage(moduleModel, { where, order: [["name", "ASC"], ["id", "ASC"]] }, readPaging(req.query), ["name", "url"]);
         return ResponseService.success(res, "Success", modules);
     } catch (error) {
         return ResponseService.error(res, error.message);

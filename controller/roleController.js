@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import ResponseService from "../utils/httpService.js";
+import { pageRows, readPaging } from "../utils/listPaging.js";
 import { isUuid, isNonEmpty } from "../utils/validate.js";
 import { logAction } from "../utils/auditLog.js";
 import { companyModel, roleModel, userModel } from "../models/index.js";
@@ -57,7 +58,9 @@ const List = async (req, res) => {
             include: [{ model: companyModel, as: 'company', attributes: ['id', 'name'] }],
             order: [['name', 'ASC']],
         });
-        return ResponseService.success(res, 'Success', roles.filter((role) => canManageRole(actor, role)));
+        const visible = roles.filter((role) => canManageRole(actor, role));
+        return ResponseService.success(res, 'Success',
+            pageRows(visible, readPaging(req.query), (role) => [role.name, role.rolename, role.company?.name]));
     } catch (error) {
         return ResponseService.error(res, error.message);
     }

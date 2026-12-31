@@ -179,15 +179,19 @@ export const getVehicleList = async (actor, { user_id, searchText = "", pageNumb
   else where.user_id = customer;
   const q = clean(searchText);
   if (q) {
-    where[Op.or] = ["reg_no", "chassis_no", "engine_no", "owner_name", "manufacturer_name", "model"].map((col) => ({
-      [col]: { [Op.like]: `%${q}%` },
-    }));
+    const like = { [Op.like]: `%${q}%` };
+    const states = await State_Master.findAll({ where: { StateName: like }, attributes: ["StateId"], raw: true });
+    where[Op.or] = [
+      ...["reg_no", "chassis_no", "engine_no", "owner_name", "manufacturer_name", "model", "vehicle_class", "fuel_type"]
+        .map((col) => ({ [col]: like })),
+      { fk_state_id: { [Op.in]: states.map((s) => s.StateId) } },
+    ];
   }
   const page = Math.max(1, Number(pageNumber) || 1);
   const limit = Math.max(1, Math.min(1000, Number(pageSize) || 500));
   const { count, rows } = await master_vehicle.findAndCountAll({
     where,
-    order: [["CreatedDate", "DESC"]],
+    order: [["CreatedDate", "DESC"], ["pk_vehicle_id", "DESC"]],
     offset: (page - 1) * limit,
     limit,
     raw: true,

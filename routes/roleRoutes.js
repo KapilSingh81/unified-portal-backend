@@ -56,6 +56,9 @@ roleRouter.post('/create', Auth, Create);
  *     summary: Get roles (optionally of one company)
  *     tags: [Role]
  *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *       - in: query
  *         name: company_id
  *         schema:

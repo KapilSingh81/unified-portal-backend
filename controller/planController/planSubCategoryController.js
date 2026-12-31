@@ -1,11 +1,12 @@
 import ResponseService from "../../utils/httpService.js";
+import { readPaging } from "../../utils/listPaging.js";
 import { respond } from "../../utils/portalHelpers.js";
 import * as svc from "../../services/planService/planSubCategoryService.js";
 
 /** Lists plan subcategories. */
-export const GetPlanSubCategoryList = async (_req, res) => {
+export const GetPlanSubCategoryList = async (req, res) => {
   try {
-    const data = await svc.getPlanSubCategoryList();
+    const data = await svc.getPlanSubCategoryList(readPaging(req.query));
     return ResponseService.success(res, "Plan subcategories fetched successfully", data);
   } catch (err) {
     return ResponseService.error(res, err.message);

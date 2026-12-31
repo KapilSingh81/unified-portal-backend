@@ -332,6 +332,10 @@ router.get("/UpdateCommercialActivationStatus/:srid", ctrl.UpdateCommercialActiv
  *     tags: [Sensorise]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: Commercial activations fetched

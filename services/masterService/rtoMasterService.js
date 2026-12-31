@@ -1,16 +1,20 @@
-import { Op, QueryTypes } from "sequelize";
-import { sequelize } from "../../config/db.config.js";
+import { Op } from "sequelize";
 import { RTO_Master } from "../../models/index.js";
+import { queryPage } from "../../utils/listPaging.js";
 
-export const getRtoList = async ({ pk_StateId } = {}) => {
+export const getRtoList = async ({ pk_StateId } = {}, paging = null) => {
   const stateFilter = Number(pk_StateId) > 0 ? "AND e.pk_StateId = :stateId" : "";
-  return sequelize.query(
+  return queryPage(
     `SELECT e.RTOId, e.RTOCode, e.RTOName, s.StateId AS pk_StateId, s.StateName AS pk_StateName, e.IsDeleted
      FROM RTO_Master e
      INNER JOIN State_Master s ON e.pk_StateId = s.StateId
-     WHERE e.IsDeleted = 0 ${stateFilter}
-     ORDER BY e.RTOName ASC`,
-    { replacements: { stateId: Number(pk_StateId || 0) }, type: QueryTypes.SELECT }
+     WHERE e.IsDeleted = 0 ${stateFilter}`,
+    {
+      orderBy: "RTOName, RTOId",
+      searchIn: ["RTOCode", "RTOName", "pk_StateName"],
+      replacements: { stateId: Number(pk_StateId || 0) },
+    },
+    paging
   );
 };
 

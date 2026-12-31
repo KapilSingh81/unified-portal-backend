@@ -10,6 +10,7 @@ import {
   senso_request_child_mkycEntity,
   sim_api_log,
 } from "../../models/index.js";
+import { containsPattern, findPage, mapRows } from "../../utils/listPaging.js";
 import { parseFlexibleDate } from "../../utils/portalHelpers.js";
 
 const SENSO_RELATION_ID = process.env.SENSORISE_RELATION_ID || "SENSE1007";
@@ -253,21 +254,30 @@ export const updateCommercialActivationStatus = async (srid, actor) => {
   return { status: 200, message: "Commercial activation status updated", data: apiRes };
 };
 
-export const getCommercialActivationList = async (actor) => {
-  const parents = await senso_request_parent.findAll({
+export const getCommercialActivationList = async (actor, paging = null) => {
+  const searchIn = ["srId", "srStatus", "pk_parent_request_id", "customerId", "apiResponseCode", "apiResponseMsg", "failReason"];
+  if (paging?.searchText) {
+    const cards = await senso_request_child_ccoEntity.findAll({
+      where: { iccid: { [Op.like]: containsPattern(paging.searchText) } },
+      attributes: ["fk_parent_id"], raw: true,
+    });
+    searchIn.push({ pk_parent_request_id: { [Op.in]: [...new Set(cards.map((c) => c.fk_parent_id))] } });
+  }
+  const result = await findPage(senso_request_parent, {
     where: actor.isSuperAdmin ? {} : { company_id: actor.companyId },
-    order: [["posted_date", "DESC"]],
+    order: [["posted_date", "DESC"], ["pk_parent_request_id", "DESC"]],
     raw: true,
-  });
-  if (!parents.length) return [];
+  }, paging, searchIn);
+  const parents = paging ? result.data : result;
+  if (!parents.length) return result;
   const ids = parents.map((p) => p.pk_parent_request_id);
   const [ccos, mkycs] = await Promise.all([
     senso_request_child_ccoEntity.findAll({ where: { fk_parent_id: { [Op.in]: ids } }, raw: true }),
     senso_request_child_mkycEntity.findAll({ where: { fk_parent_id: { [Op.in]: ids } }, raw: true }),
   ]);
-  return parents.map((p) => ({
+  return mapRows(result, (rows) => rows.map((p) => ({
     ...p,
     ccoEntity: ccos.filter((c) => String(c.fk_parent_id) === String(p.pk_parent_request_id)),
     mkycEntity: mkycs.filter((m) => String(m.fk_parent_id) === String(p.pk_parent_request_id)),
-  }));
+  })));
 };

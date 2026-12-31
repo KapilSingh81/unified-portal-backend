@@ -1,20 +1,27 @@
-import { Op, QueryTypes, Transaction } from "sequelize";
+import { Op, Transaction } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { store_device_category, store_device_subcategory, Master_GST, portal_device_master, customer_plan_master, customer_plan_master_default } from "../../models/index.js";
+import { mapRows, queryPage } from "../../utils/listPaging.js";
 
-export const getDeviceSubCategoryList = async ({ fk_device_category_id = 0 } = {}) => {
+export const getDeviceSubCategoryList = async ({ fk_device_category_id = 0 } = {}, paging = null) => {
   const catFilter = Number(fk_device_category_id) > 0 ? "AND e.fk_device_category_id = :catId" : "";
-  const rows = await sequelize.query(
+  const result = await queryPage(
     `SELECT e.pk_device_subcategory_id, e.fk_device_category_id, s.device_category_name,
-            e.device_subcategory_name, e.IsDeleted, e.isPlan, e.isState, e.fk_gst_id, e.device_price
+            e.device_subcategory_name, e.IsDeleted, e.isPlan, e.isState, e.fk_gst_id, e.device_price, g.GST_NAME, g.HSN_CODE
      FROM store_device_subcategory e
      INNER JOIN store_device_category s ON e.fk_device_category_id = s.pk_device_category_id
+     LEFT JOIN Master_GST g ON e.fk_gst_id = g.Pk_gst_id
      WHERE e.IsDeleted = 0 ${catFilter}`,
-    { replacements: { catId: Number(fk_device_category_id || 0) }, type: QueryTypes.SELECT }
+    {
+      orderBy: "pk_device_subcategory_id",
+      searchIn: ["device_category_name", "device_subcategory_name", "GST_NAME", "HSN_CODE"],
+      replacements: { catId: Number(fk_device_category_id || 0) },
+    },
+    paging
   );
   const gsts = await Master_GST.findAll({ raw: true });
   const gstMap = new Map(gsts.map((g) => [String(g.Pk_gst_id), g]));
-  return rows.map((r) => ({ ...r, gstlsit: gstMap.get(String(r.fk_gst_id)) || null }));
+  return mapRows(result, (rows) => rows.map((r) => ({ ...r, gstlsit: gstMap.get(String(r.fk_gst_id)) || null })));
 };
 
 async function canUseGst(id, transaction) {

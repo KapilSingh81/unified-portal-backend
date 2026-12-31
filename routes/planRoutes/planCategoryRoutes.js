@@ -20,6 +20,10 @@ router.use(...portalAuth);
  *     tags: [Plan Category]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: Plan categories fetched successfully

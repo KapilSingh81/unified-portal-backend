@@ -28,6 +28,13 @@ router.use(...portalAuth);
  *           schema:
  *             type: object
  *             properties:
+ *               pageNo:
+ *                 type: integer
+ *                 description: "Page to load. Left out: every row as a plain array"
+ *               pageSize:
+ *                 type: integer
+ *               searchText:
+ *                 type: string
  *               pk_StateId:
  *                 type: integer
  *                 example: 1

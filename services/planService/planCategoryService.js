@@ -1,16 +1,20 @@
-import { Op, QueryTypes } from "sequelize";
+import { Op } from "sequelize";
 import { sequelize } from "../../config/db.config.js";
 import { master_plan_category, sim_master } from "../../models/index.js";
+import { findPage, queryPage } from "../../utils/listPaging.js";
 
-export const getPlanCategoryList = async () =>
-  master_plan_category.findAll({
+const SEARCH_IN = ["category_name", "action_name"];
+
+export const getPlanCategoryList = async (paging = null) =>
+  findPage(master_plan_category, {
     where: { is_deleted: false, is_active: true },
+    order: [["pk_category_id", "ASC"]],
     raw: true,
-  });
+  }, paging, SEARCH_IN);
 
-export const getPlanCategoryListByUserId = async (actor) => {
+export const getPlanCategoryListByUserId = async (actor, paging = null) => {
   const effectiveUserId = actor.userId;
-  return sequelize.query(
+  return queryPage(
     `SELECT DISTINCT a.*
      FROM master_plan_category a
      INNER JOIN customer_service_mapping p ON a.pk_category_id = p.fk_service_id
@@ -18,7 +22,8 @@ export const getPlanCategoryListByUserId = async (actor) => {
        AND p.company_id = :companyId
        AND p.user_id = :userId
        AND ISNULL(p.is_deleted, 0) = 0`,
-    { replacements: { companyId: actor.companyId, userId: effectiveUserId }, type: QueryTypes.SELECT }
+    { orderBy: "pk_category_id", searchIn: SEARCH_IN, replacements: { companyId: actor.companyId, userId: effectiveUserId } },
+    paging
   );
 };
 

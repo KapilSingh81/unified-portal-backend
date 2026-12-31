@@ -13,6 +13,11 @@ const options = {
       { url: "http://localhost:4000", description: "Local Server" },
     ],
     components: {
+      parameters: {
+        pageNo: { in: "query", name: "pageNo", schema: { type: "integer", example: 1 }, description: "Page to load. Left out: every row as a plain array" },
+        pageSize: { in: "query", name: "pageSize", schema: { type: "integer", default: 25, maximum: 200 } },
+        searchText: { in: "query", name: "searchText", schema: { type: "string" } },
+      },
       securitySchemes: {
         bearerAuth: {
           type: "http",

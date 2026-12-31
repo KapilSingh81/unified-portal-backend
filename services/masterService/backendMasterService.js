@@ -1,8 +1,9 @@
 import { Op } from "sequelize";
 import { Backend_Master, sim_master, customer_plan_master } from "../../models/index.js";
+import { findPage } from "../../utils/listPaging.js";
 
-export const getBackendList = async () =>
-  Backend_Master.findAll({ where: { IsDeleted: 0 }, raw: true });
+export const getBackendList = async (paging = null) =>
+  findPage(Backend_Master, { where: { IsDeleted: 0 }, order: [["BackendId", "ASC"]], raw: true }, paging, ["BackendName"]);
 
 export const addBackend = async ({ BackendName }, userId) => {
   const name = String(BackendName || "").trim();

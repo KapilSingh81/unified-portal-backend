@@ -1,4 +1,5 @@
 import ResponseService from "../utils/httpService.js";
+import { pageRows, readPaging } from "../utils/listPaging.js";
 import { isUuid, isBool } from "../utils/validate.js";
 import { logAction } from "../utils/auditLog.js";
 import { roleModel, moduleModel } from "../models/index.js";
@@ -95,7 +96,10 @@ const List = async (req, res) => {
             is_custom: p.plan_type === 'CUSTOM',
             per_day: p.plan_type === 'CUSTOM',   // for CUSTOM, amount is per day
         }));
-        return ResponseService.success(res, 'Success', { module, plans: data });
+        const paging = readPaging(req.query);
+        if (!paging) return ResponseService.success(res, 'Success', { module, plans: data });
+        const { data: page, ...counts } = pageRows(data, paging, (p) => [p.plan_type, p.amount]);
+        return ResponseService.success(res, 'Success', { module, plans: page, ...counts });
     } catch (error) {
         return ResponseService.error(res, error.message);
     }

@@ -21,6 +21,10 @@ router.use(...portalAuth);
  *     tags: [Device Category Master]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - $ref: '#/components/parameters/pageNo'
+ *       - $ref: '#/components/parameters/pageSize'
+ *       - $ref: '#/components/parameters/searchText'
  *     responses:
  *       200:
  *         description: Device categories fetched successfully
