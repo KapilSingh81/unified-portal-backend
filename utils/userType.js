@@ -99,6 +99,12 @@ export const getOwnerId = async (user) => (isInternalStaffRole(user.role) ? manu
 /** The same for fitment work, which only the Technician does for its Manufacturer. */
 export const getFitmentOwnerId = async (user) => (isTechnicianRole(user.role) ? manufacturerIdOf(user) : user.id);
 
+/** Only the Manufacturer sends promotional messages to the customers. */
+export const canSendPromotions = (role) => roleTypeOf(role) === USER_TYPES.MANUFACTURER;
+
+/** Only a Customer has Alert Settings and gets vehicle alerts on the phone. */
+export const isCustomer = (role) => roleTypeOf(role) === USER_TYPES.CUSTOMER;
+
 /** Dealer, Distributor and Reseller: firms that have their own customers. */
 export const isResellerRole = (role) => [USER_TYPES.DEALER, USER_TYPES.RESELLER].includes(roleTypeOf(role));
 

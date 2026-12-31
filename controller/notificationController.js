@@ -1,5 +1,8 @@
 import ResponseService from "../utils/httpService.js";
 import { DEVICE_LIMIT_MESSAGE, deviceLimitError, openSession } from "../services/authService/sessionService.js";
+import { getPromotions, sendPromotion } from "../services/notificationService/promotionalService.js";
+import { getActor } from "../utils/helper.js";
+import { canSendPromotions } from "../utils/userType.js";
 import { isValidFcmToken, registerFcmToken, sendToUsers } from "../services/notificationService/fcmService.js";
 
 export const SaveFcmToken = async (req, res) => {
@@ -37,3 +40,20 @@ export const SendTest = async (req, res) => {
         return ResponseService.error(res, err.message);
     }
 };
+
+/** Runs `work` for the logged-in Manufacturer; every other role is refused. */
+const forManufacturer = (work) => async (req, res) => {
+    try {
+        const user = (await getActor(req.userId))?.user;
+        if (!canSendPromotions(user?.role)) return ResponseService.forbidden(res, "Only the Manufacturer can send promotional messages");
+        const result = await work(user, req.body);
+        if (result.status) return ResponseService.error(res, result.message, null, result.status);
+        return ResponseService.success(res, result.message ?? "Success", result.data);
+    } catch (err) {
+        console.error(err.message);
+        return ResponseService.error(res, err.message);
+    }
+};
+
+export const GetPromotions = forManufacturer(getPromotions);
+export const SendPromotion = forManufacturer(sendPromotion);

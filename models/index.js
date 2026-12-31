@@ -10,6 +10,7 @@ import { rolePermissionMappingModel } from "./rolePermissionMappingModel.js";
 import { allLogModel } from "./allLogModel.js";
 import { userFcmTokenModel } from "./userFcmTokenModel.js";
 import { userLoginSessionModel } from "./userLoginSessionModel.js";
+import "./alertSettingModel.js";
 import { route_stop_type_master, route_location_master } from "./master/routeLocationModel.js";
 import { route_geofence_master } from "./master/routeGeoFenceModel.js";
 import { route_master, route_stop_mapping } from "./master/routeMasterModel.js";

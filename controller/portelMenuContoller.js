@@ -3,7 +3,7 @@ import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
-import { canGiveModules, canMakeDevicePlans, canSubscribe, getWalletRole, isWalletBuyer } from "../utils/userType.js";
+import { canGiveModules, canMakeDevicePlans, canSendPromotions, canSubscribe, getWalletRole, isCustomer, isWalletBuyer } from "../utils/userType.js";
 import { getInheritedModules, isFixedSidebarModule, isMenuClosedForRole, needsExplicitEdit } from "../utils/moduleAccess.js";
 
 export { isFixedSidebarModule };
@@ -131,6 +131,31 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 exact: true,
                 can_view: true,
                 can_add: true,
+                can_edit: true,
+                can_delete: false,
+            }] : []),
+            ...(canSendPromotions(role) ? [{
+                id: 'promotional-messages',
+                label: 'Promotional Messages',
+                route: '/portal/promotional-messages',
+                iconPath: 'fa-solid fa-bullhorn',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: true,
+                can_edit: false,
+                can_delete: false,
+            }] : []),
+            // Which vehicle alerts come to the customer's phone
+            ...(isCustomer(role) ? [{
+                id: 'alert-settings',
+                label: 'Alert Settings',
+                route: '/portal/alert-settings',
+                iconPath: 'fa-solid fa-bell',
+                section: 'Overview',
+                exact: true,
+                can_view: true,
+                can_add: false,
                 can_edit: true,
                 can_delete: false,
             }] : []),

@@ -26,11 +26,13 @@ import reportsRoutes from "./routes/reportsRoutes.js";
 import reportMasterRoutes from "./routes/reportsMasterRoutes.js";
 import trackingRoutes from "./routes/trackingRoutes.js";
 import notificationRouter from "./routes/notificationRoutes.js";
+import alertSettingRouter from "./routes/alertSettingRoutes.js";
 import portalRouter from "./routes/portalRoutes.js";
 import { MyMenus } from "./controller/portelMenuContoller.js";
 import Auth from "./middleware/auth.js";
 import pagingParams from "./middleware/pagingParams.js";
 import { startLiveDataPoller } from "./services/trackingService/liveDataService.js";
+import { startAlertNotifier } from "./services/alertService/alertNotifier.js";
 
 const app = express();
 
@@ -83,6 +85,7 @@ app.use('/api/report', reportsRoutes);
 app.use('/api/reportMaster',reportMasterRoutes )
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/notification', notificationRouter);
+app.use('/api/alert-settings', alertSettingRouter);
 /**
  * @swagger
  * /api/my-menus:
@@ -119,6 +122,7 @@ connectDB()
     .then(() => {
         app.listen(PORT, () => console.log(`Api is listening on http://localhost:${PORT}`));
         startLiveDataPoller();
+        startAlertNotifier();
     })
     .catch((err) => {
         console.error("❌ DB Error:", err.message);

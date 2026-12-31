@@ -65,9 +65,9 @@ const buildMessage = (row, { title, body, data }) => {
     return {
         token: row.fcm_token,
         notification: { title, body },
-        // FCM accepts only string values
+        // FCM accepts only string values. Title and body are here too: the app builds a notification of its own from data
         data: Object.fromEntries(
-            Object.entries(data).filter(([, v]) => v != null)
+            Object.entries({ title, body, ...data }).filter(([, v]) => v != null)
                 .map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)])
         ),
         // FCM keeps messages for an offline phone; do not let it deliver them after the login has expired

@@ -1,9 +1,11 @@
 import { Op } from "sequelize";
+import { sequelize } from "../../config/db.config.js";
 import { master_vehicle, State_Master, userModel } from "../../models/index.js";
 import { asFitmentOwner, asOwner, resolveAccessibleUserIds } from "../../middleware/portalAuth.js";
 import { getActor } from "../../utils/helper.js";
 import { getOwnerId } from "../../utils/userType.js";
 import { isUuid } from "../../utils/validate.js";
+import { syncOverspeedAlert } from "../alertService/alertSettingService.js";
 
 const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "LPG", "ELECTRIC", "PETROL/CNG", "PETROL/LPG", "HYBRID"];
 const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
@@ -218,15 +220,21 @@ export const addVehicle = async (dto, actor) => {
   if (dup) return { status: 409, message: dup };
 
   const now = new Date();
-  const row = await master_vehicle.create({
-    ...data,
-    company_id: actor.companyId,
-    user_id: customer,
-    CreatedBy: actor.userId || null,
-    UpdatedBy: actor.userId || null,
-    CreatedDate: now,
-    UpdatedDate: now,
-    is_deleted: false,
+  const row = await sequelize.transaction(async (transaction) => {
+    const created = await master_vehicle.create({
+      ...data,
+      company_id: actor.companyId,
+      user_id: customer,
+      CreatedBy: actor.userId || null,
+      UpdatedBy: actor.userId || null,
+      CreatedDate: now,
+      UpdatedDate: now,
+      is_deleted: false,
+    }, { transaction });
+    if (data.overspeed_limit) {
+      await syncOverspeedAlert({ userId: customer, regNos: [data.reg_no], actorId: actor.userId, transaction });
+    }
+    return created;
   });
   return { status: 201, message: "Vehicle added successfully", data: row };
 };
@@ -243,7 +251,15 @@ export const updateVehicle = async (dto, actor) => {
   const dup = await findDuplicate(actor.companyId, data, pk);
   if (dup) return { status: 409, message: dup };
 
-  await existing.update({ ...data, UpdatedBy: actor.userId || null, UpdatedDate: new Date() });
+  const oldRegNo = existing.reg_no;
+  // Only a new limit or number touches the alert, so other edits keep what the customer chose
+  const alertChanged = oldRegNo !== data.reg_no || (existing.overspeed_limit ?? null) !== data.overspeed_limit;
+  await sequelize.transaction(async (transaction) => {
+    await existing.update({ ...data, UpdatedBy: actor.userId || null, UpdatedDate: new Date() }, { transaction });
+    if (alertChanged) {
+      await syncOverspeedAlert({ userId: existing.user_id, regNos: [oldRegNo, data.reg_no], actorId: actor.userId, transaction });
+    }
+  });
   return { status: 200, message: "Vehicle updated successfully", data: existing };
 };
 
@@ -252,6 +268,11 @@ export const deleteVehicle = async ({ pk_vehicle_id }, actor) => {
   if (!pk || pk <= 0) return { status: 400, message: "Invalid pk_vehicle_id" };
   const existing = await master_vehicle.findOne({ where: await scopedWhere(actor, pk) });
   if (!existing) return { status: 404, message: "Vehicle not found" };
-  await existing.update({ is_deleted: true, UpdatedBy: actor.userId || null, UpdatedDate: new Date() });
+  await sequelize.transaction(async (transaction) => {
+    await existing.update({ is_deleted: true, UpdatedBy: actor.userId || null, UpdatedDate: new Date() }, { transaction });
+    if (existing.overspeed_limit) {
+      await syncOverspeedAlert({ userId: existing.user_id, regNos: [existing.reg_no], actorId: actor.userId, transaction });
+    }
+  });
   return { status: 200, message: "Vehicle deleted successfully" };
 };

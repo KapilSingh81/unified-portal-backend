@@ -10,6 +10,7 @@ import { markActivated } from "../../utils/activationStart.js";
 import { getNowIstStr } from "../../controller/durationController.js";
 import { getActivationPlan } from "../accountService/renewalService.js";
 import * as activation from "../deviceService/deviceActivationService.js";
+import { syncOverspeedAlert } from "../alertService/alertSettingService.js";
 import { findCustomerVehicle } from "../masterService/vehicleMasterService.js";
 
 const VEHICLE_NOT_FOUND = "Vehicle not found in this customer's Vehicle Master. Add it there first.";
@@ -88,6 +89,16 @@ function validateFitment(body) {
   return null;
 }
 
+/** The device got another vehicle (or none), so the speed limit may differ. The fitment is saved already and stays saved. */
+async function syncAlert(device, actor) {
+  try {
+    await sequelize.transaction((transaction) =>
+      syncOverspeedAlert({ userId: device.user_id, imei: device.imei, actorId: actor.userId, transaction }));
+  } catch (err) {
+    console.error("overspeed alert not updated:", err.message);
+  }
+}
+
 export async function save(body, actor) {
   if (!isUuid(body.customer_id)) return { status: 400, message: "Please select Customer first" };
   const imei = String(body.device_imei ?? "").trim();
@@ -108,7 +119,9 @@ export async function save(body, actor) {
   if (!vehicle) return { status: 400, message: VEHICLE_NOT_FOUND };
   const existing = await device_activation_request.findOne({ where: { fk_device_id: device.device_id }, raw: true });
   if (existing) return { status: 409, message: "Fitment already exists for this device" };
-  return activation.addActivationInfo({ ...body, vehicle_no: vehicle.reg_no, device_imei: imei, user_id: device.user_id, fk_owner_id: device.user_id, company_id: device.company_id }, actor);
+  const result = await activation.addActivationInfo({ ...body, vehicle_no: vehicle.reg_no, device_imei: imei, user_id: device.user_id, fk_owner_id: device.user_id, company_id: device.company_id }, actor);
+  if (result.status < 300) await syncAlert(device, actor);
+  return result;
 }
 
 /** What the certificate needs beside the list row: last GPS packet of this device only, and the company logo. */
@@ -144,13 +157,15 @@ export async function change(action, body, actor) {
   }, raw: true });
   const device = request && await scopedDevice({ device_id: request.fk_device_id }, actor);
   if (!device) return { status: 404, message: "Fitment record not found" };
+  let vehicleChanged = action === "delete";
   if (action === "edit" && body.vehicle_no !== undefined && String(body.vehicle_no).trim() !== request.vehicle_no) {
     const vehicle = await findCustomerVehicle(device.company_id, request.user_id, body.vehicle_no);
     if (!vehicle) return { status: 400, message: VEHICLE_NOT_FOUND };
     body = { ...body, vehicle_no: vehicle.reg_no };
+    vehicleChanged = true;
   }
   const dto = { ...body, fk_ar_id: id, iccid: device.iccid };
-  return {
+  const result = await {
     edit: () => activation.addActivationInfo({ ...dto, device_imei: device.imei, fk_device_id: device.device_id }, actor),
     mis: () => activation.updateMisDetail(dto),
     sim: () => activation.updateSimDetail(dto),
@@ -163,6 +178,8 @@ export async function change(action, body, actor) {
       return { status: 200, message: plan.error ?? "Ordered plan", data: plan };
     },
   }[action]();
+  if (vehicleChanged && result.status < 300) await syncAlert(device, actor);
+  return result;
 }
 
 const ACTIVATION = 1; // customer_device_validity.current_point_type; a renewal saves 2
