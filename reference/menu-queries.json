@@ -5,7 +5,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "-- For a direct-child filter set @parent_id. A non-admin actor is additionally limited to descendants.\n;WITH children AS (SELECT id FROM dbo.user_master WHERE parentId=@actor_id AND id<>@actor_id UNION ALL SELECT u.id FROM dbo.user_master u JOIN children c ON u.parentId=c.id WHERE u.id<>c.id)\nSELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.is_deleted=0 AND (@company_id IS NULL OR u.company_id=@company_id) AND (@role_id IS NULL OR u.role_id=@role_id) AND (@parent_id IS NULL OR u.parentId=@parent_id) AND (@is_admin=1 OR u.id IN (SELECT id FROM children)) ORDER BY u.first_name,u.user_name;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\n-- For a direct-child filter set @parent_id. A non-admin actor is additionally limited to descendants.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\n;WITH children AS (\n  SELECT id FROM dbo.user_master WHERE parentId = @actor_id AND id <> @actor_id\n  UNION ALL\n  SELECT u.id FROM dbo.user_master u JOIN children c ON u.parentId = c.id WHERE u.id <> c.id\n)\nSELECT u.id, u.user_name, u.first_name, u.last_name, u.company_id, c.name AS company_name, u.parentId, u.status, u.is_deleted,\n       u.is_subchild_create, r.name AS role_name, r.rolename AS role_code, COUNT(*) OVER () AS [totalCount]\nFROM dbo.user_master u\nJOIN dbo.role_master r ON r.id = u.role_id\nLEFT JOIN dbo.company_master c ON c.id = u.company_id\nLEFT JOIN dbo.user_master p ON p.id = u.parentId\nWHERE u.is_deleted = 0\n  AND (@company_id IS NULL OR u.company_id = @company_id)\n  AND (@role_id IS NULL OR u.role_id = @role_id)\n  AND (@parent_id IS NULL OR u.parentId = @parent_id)\n  AND (@is_admin = 1 OR u.id IN (SELECT id FROM children))\n  AND (COALESCE(@searchText, N'') = N'' OR u.user_name LIKE @pattern OR c.name LIKE @pattern OR r.name LIKE @pattern OR r.rolename LIKE @pattern\n       OR CONCAT(u.first_name, ' ', u.last_name) LIKE @pattern OR CONCAT(p.first_name, ' ', p.last_name) LIKE @pattern)\nORDER BY u.first_name, u.user_name, u.id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that). For its own list the login user is placed first.",
         "apiKey": "userList",
         "endpoint": "user/list",
         "kind": "check"
@@ -78,7 +79,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT id, module_id, parent_menu_id, name, url, icon, status, display_order FROM dbo.menu_master WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\n-- Only menus of active modules are listed.\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.menu_master m\nJOIN dbo.module_master mo ON mo.id = m.module_id AND mo.is_deleted = 0 AND mo.status = 1\nWHERE m.is_deleted = 0 AND (@module_id IS NULL OR m.module_id = @module_id)\n  AND (COALESCE(@searchText, N'') = N'' OR m.name LIKE @pattern OR m.url LIKE @pattern OR mo.name LIKE @pattern);\n\nSELECT m.id, m.module_id, mo.name AS module_name, m.parent_menu_id, m.name, m.url, m.icon, m.status, m.display_order\nFROM dbo.menu_master m\nJOIN dbo.module_master mo ON mo.id = m.module_id AND mo.is_deleted = 0 AND mo.status = 1\nWHERE m.is_deleted = 0 AND (@module_id IS NULL OR m.module_id = @module_id)\n  AND (COALESCE(@searchText, N'') = N'' OR m.name LIKE @pattern OR m.url LIKE @pattern OR mo.name LIKE @pattern)\nORDER BY m.name, m.id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "menuList",
         "endpoint": "menu/list",
         "kind": "check"
@@ -119,14 +121,15 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,d.created_date FROM dbo.portal_device_master d WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,CASE WHEN d.is_active=0 THEN 'Inactive' WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,mk.device_make_name,md.device_model_name,d.created_date FROM dbo.portal_device_master d LEFT JOIN dbo.master_device_make mk ON mk.pk_device_make_id=d.fk_device_make_id LEFT JOIN dbo.master_device_make_model md ON md.pk_device_model_id=d.fk_device_model_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND (COALESCE(@searchText,'')='' OR d.uid LIKE @searchText+'%' OR d.imei LIKE @searchText+'%' OR d.iccid LIKE @searchText+'%') ORDER BY d.device_id DESC OFFSET (@pageNumber-1)*@pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
         "apiKey": "getDeviceList",
         "endpoint": "Device/GetDeviceList",
         "kind": "check"
       },
       {
         "title": "Single device / save",
-        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
+        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- @fk_device_type_id is not asked: the API takes the product named like the model, else like the make, and adds one when there is none.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
+        "note": "The device is saved even when Taisys does not confirm the SIM; its SIM details then stay blank.",
         "apiKey": "singleUploadDevice",
         "endpoint": "Device/SingleUploadDevice",
         "kind": "write"
@@ -134,8 +137,17 @@
       {
         "title": "Edit Device",
         "query": "UPDATE dbo.portal_device_master SET uid=@uid, imei=@imei, iccid=@iccid, fk_device_type_id=@fk_device_type_id, fk_device_make_id=@fk_device_make_id, fk_device_model_id=@fk_device_model_id, fk_sim_type_id=@fk_sim_type_id, fk_backend_id=@fk_backend_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND is_active=1 AND is_deleted=0 AND assigned_by_user_id IS NULL;\nUPDATE dbo.sim_master SET iccid=@iccid, fk_integrator_code=@fk_sim_type_id, fk_backend_id=@fk_backend_id, last_updated_date=@now WHERE fk_product_id=@device_id AND iccid=@old_iccid;",
+        "note": "fk_device_type_id is worked out again only when the model changed or it was empty. A changed Taisys ICCID gets fresh SIM details, or blank ones when Taisys does not confirm it.",
         "apiKey": "updateStockDevice",
         "endpoint": "Device/UpdateStockDevice",
+        "kind": "write"
+      },
+      {
+        "title": "Make Device Active / Inactive",
+        "query": "-- @is_active: 1 = active, 0 = inactive. Zero rows changed means the device is assigned, already in that state or linked to a fitment.\nUPDATE dbo.portal_device_master SET is_active=@is_active, updated_by=@actor_id, updated_date=@now\nWHERE device_id=@device_id AND company_id=@company_id AND is_deleted=0 AND assigned_by_user_id IS NULL AND is_active<>@is_active\n  AND NOT EXISTS (SELECT 1 FROM dbo.device_activation_request ar WHERE ar.fk_device_id=@device_id);",
+        "note": "A non-admin can change only devices of users they can access. An inactive device stays in the list but is not counted as stock.",
+        "apiKey": "setStockDeviceStatus",
+        "endpoint": "Device/SetStockDeviceStatus",
         "kind": "write"
       },
       {
@@ -147,7 +159,7 @@
       },
       {
         "title": "Export device list",
-        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,d.created_date FROM dbo.portal_device_master d WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id);",
+        "query": "SELECT d.device_id,d.uid,d.imei,d.iccid,d.user_id,d.assigned_by_user_id,d.created_by,d.is_active,CASE WHEN d.is_active=0 THEN 'Inactive' WHEN d.assigned_by_user_id IS NULL THEN 'Available' ELSE 'Assigned' END AS device_stage,mk.device_make_name,md.device_model_name,d.created_date FROM dbo.portal_device_master d LEFT JOIN dbo.master_device_make mk ON mk.pk_device_make_id=d.fk_device_make_id LEFT JOIN dbo.master_device_make_model md ON md.pk_device_model_id=d.fk_device_model_id WHERE d.company_id=@company_id AND d.is_deleted=0 AND (@selected_user_id IS NULL OR d.user_id=@selected_user_id) AND (COALESCE(@searchText,'')='' OR d.uid LIKE @searchText+'%' OR d.imei LIKE @searchText+'%' OR d.iccid LIKE @searchText+'%') ORDER BY d.device_id DESC;",
         "note": "Export uses the grid filters without page limits.",
         "apiKey": "exportDeviceList",
         "endpoint": "Device/ExportDeviceList",
@@ -156,15 +168,15 @@
       {
         "title": "Verify upload / duplicate checks",
         "query": "SELECT device_id,uid,imei,iccid FROM dbo.portal_device_master WHERE uid=@uid OR imei=@imei OR iccid=@iccid;",
-        "note": "Check each spreadsheet row before proceeding. Validation also checks field formats and duplicates within the file.",
+        "note": "Check each spreadsheet row before proceeding. Validation also checks field formats and duplicates within the file. A failed Taisys lookup does not make a row invalid.",
         "apiKey": "verifyUploadDeviceData",
         "endpoint": "Device/VerifyUploadDeviceData",
         "kind": "check"
       },
       {
         "title": "Bulk upload / proceed",
-        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Product, Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
-        "note": "Repeat for each validated device. File parsing and external SIM calls happen outside this template.",
+        "query": "-- Run in one transaction. Bulk verification reads and validates Excel rows, then Proceed writes each accepted row.\n-- Make, Model, SIM Type and Backend supply the fk_* parameters. UID, IMEI and ICCID are text.\n-- @fk_device_type_id is not asked: the API takes the product named like the model, else like the make, and adds one when there is none.\n-- Lookup: @company_id and @owner_id. Session: @actor_id. Server time: @now.\nINSERT INTO dbo.portal_device_master (uid, imei, iccid, ref_no, company_id, user_id, assigned_by_user_id, fk_device_type_id, fk_device_make_id, fk_device_model_id, fk_sim_type_id, fk_backend_id, created_date, updated_date, created_by, is_active, is_deleted)\nVALUES (@uid, @imei, @iccid, @ref_no, @company_id, @owner_id, NULL, @fk_device_type_id, @fk_device_make_id, @fk_device_model_id, @fk_sim_type_id, @fk_backend_id, @now, @now, @actor_id, 1, 0);\n-- Bind @device_id to the generated portal_device_master.device_id.\nINSERT INTO dbo.sim_master (fk_product_id, iccid, fk_integrator_code, fk_backend_id, card_state, filter_key, created_date, last_updated_date, is_updated)\nVALUES (@device_id, @iccid, @fk_sim_type_id, @fk_backend_id, 'INACTIVE', 'INACTIVE', @now, @now, 0);\nINSERT INTO dbo.cust_device_master (company_id, fk_device_id, fk_assigned_by_user_id, fk_assigned_to_user_id, assigned_datetime, created_by, created_date, deleted_date, is_active)\nVALUES (@company_id, @device_id, @actor_id, @owner_id, @now, @actor_id, @now, @now, 1);",
+        "note": "Repeat for each validated device. File parsing and external SIM calls happen outside this template. The device is saved even when Taisys does not confirm the SIM; its SIM details then stay blank.",
         "apiKey": "bulkUploadDevice",
         "endpoint": "Device/BulkUploadDevice",
         "kind": "write"
@@ -185,7 +197,7 @@
       {
         "title": "Transfer to Child User",
         "query": "UPDATE dbo.portal_device_master SET assigned_by_user_id=user_id, user_id=@child_user_id, updated_by=@actor_id, updated_date=@now WHERE device_id=@device_id AND user_id=@previous_owner_id AND assigned_by_user_id IS NULL AND is_active=1 AND is_deleted=0;\n-- Backend also calls its customer-device linking helper in the same transaction.",
-        "apiKey": "transferAvailableInventory",
+        "note": "The UI no longer calls this API: devices go to customers through Device Orders.",
         "endpoint": "Inventory/TransferAvailableInventory",
         "kind": "write"
       },
@@ -206,7 +218,7 @@
       {
         "title": "Transfer / child dropdown",
         "query": "SELECT u.id,u.user_name,u.company_id,u.parentId,u.status,u.is_deleted,u.is_subchild_create,r.name AS role_name,r.rolename AS role_code FROM dbo.user_master u JOIN dbo.role_master r ON r.id=u.role_id WHERE u.parentId=@actor_id AND u.company_id=@company_id AND u.is_deleted=0 AND u.status=1;",
-        "apiKey": "inventoryTransferChildren",
+        "note": "The UI no longer calls this API: devices go to customers through Device Orders.",
         "endpoint": "Inventory/TransferChildren",
         "kind": "check"
       }
@@ -218,7 +230,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.Backend_Master WHERE IsDeleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.Backend_Master\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR BackendName LIKE @pattern);\n\nSELECT *\nFROM dbo.Backend_Master\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR BackendName LIKE @pattern)\nORDER BY BackendId\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "backendList",
         "endpoint": "Backend/BackendList",
         "kind": "check"
@@ -252,7 +265,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.store_device_category WHERE IsDeleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.store_device_category\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR device_category_name LIKE @pattern);\n\nSELECT *\nFROM dbo.store_device_category\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR device_category_name LIKE @pattern)\nORDER BY pk_device_category_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "deviceCategoryList",
         "endpoint": "DeviceCategory/GetDeviceCategoryList",
         "kind": "check"
@@ -286,7 +300,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.store_device_subcategory WHERE IsDeleted=0 AND (@product_type_id IS NULL OR fk_device_category_id=@product_type_id);",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.store_device_subcategory e\nJOIN dbo.store_device_category s ON s.pk_device_category_id = e.fk_device_category_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = e.fk_gst_id\nWHERE e.IsDeleted = 0 AND (@product_type_id IS NULL OR e.fk_device_category_id = @product_type_id)\n  AND (COALESCE(@searchText, N'') = N'' OR s.device_category_name LIKE @pattern OR e.device_subcategory_name LIKE @pattern OR g.GST_NAME LIKE @pattern OR g.HSN_CODE LIKE @pattern);\n\nSELECT e.pk_device_subcategory_id, e.fk_device_category_id, s.device_category_name, e.device_subcategory_name,\n       e.isPlan, e.isState, e.fk_gst_id, e.device_price, g.GST_NAME, g.HSN_CODE\nFROM dbo.store_device_subcategory e\nJOIN dbo.store_device_category s ON s.pk_device_category_id = e.fk_device_category_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = e.fk_gst_id\nWHERE e.IsDeleted = 0 AND (@product_type_id IS NULL OR e.fk_device_category_id = @product_type_id)\n  AND (COALESCE(@searchText, N'') = N'' OR s.device_category_name LIKE @pattern OR e.device_subcategory_name LIKE @pattern OR g.GST_NAME LIKE @pattern OR g.HSN_CODE LIKE @pattern)\nORDER BY e.pk_device_subcategory_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "deviceSubCategoryList",
         "endpoint": "DeviceSubCategory/GetDeviceSubCategoryList",
         "kind": "check"
@@ -320,7 +335,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.master_device_make WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.master_device_make\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR device_make_name LIKE @pattern);\n\nSELECT *\nFROM dbo.master_device_make\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR device_make_name LIKE @pattern)\nORDER BY CreatedDate DESC, pk_device_make_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Always paged; the default page has 25 rows.",
         "apiKey": "deviceMakeList",
         "endpoint": "DeviceMakeMaster/getDeviceMakeMasterList",
         "kind": "check"
@@ -354,7 +370,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT m.*, k.device_make_name FROM dbo.master_device_make_model m LEFT JOIN dbo.master_device_make k ON k.pk_device_make_id=m.fk_device_make_id WHERE m.is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.master_device_make_model m\nLEFT JOIN dbo.master_device_make k ON k.pk_device_make_id = m.fk_device_make_id\nWHERE m.is_deleted = 0 AND (@make_id IS NULL OR m.fk_device_make_id = @make_id)\n  AND (COALESCE(@searchText, N'') = N'' OR m.device_model_name LIKE @pattern OR k.device_make_name LIKE @pattern);\n\nSELECT m.*, k.device_make_name\nFROM dbo.master_device_make_model m\nLEFT JOIN dbo.master_device_make k ON k.pk_device_make_id = m.fk_device_make_id\nWHERE m.is_deleted = 0 AND (@make_id IS NULL OR m.fk_device_make_id = @make_id)\n  AND (COALESCE(@searchText, N'') = N'' OR m.device_model_name LIKE @pattern OR k.device_make_name LIKE @pattern)\nORDER BY m.CreatedDate DESC, m.pk_device_model_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Always paged; the default page has 25 rows. Search covers model and make names.",
         "apiKey": "deviceMakeModelList",
         "endpoint": "DeviceMakeModel/GetDeviceMakeModelMasterList",
         "kind": "check"
@@ -368,7 +385,8 @@
       },
       {
         "title": "Update",
-        "query": "UPDATE dbo.master_device_make_model SET device_model_name=@model_name, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id;",
+        "query": "-- Run in one transaction. @make_id: the make sent, else the current one.\nUPDATE dbo.master_device_make_model SET device_model_name=@model_name, fk_device_make_id=@make_id, UpdatedBy=@actor_id, UpdatedDate=@now WHERE pk_device_model_id=@id AND is_deleted=0;\n-- Only when the make changed: devices and plans of this model get the new make too.\nUPDATE dbo.portal_device_master SET fk_device_make_id=@make_id, updated_by=@actor_id, updated_date=@now WHERE fk_device_model_id=@id;\nUPDATE dbo.account_device_plan SET make_id=@make_id WHERE model_id=@id;",
+        "note": "The API first rejects an empty or duplicate model name and a deleted make.",
         "apiKey": "updateDeviceMakeModel",
         "endpoint": "DeviceMakeModel/UpdateDeviceMakeModelMaster",
         "kind": "write"
@@ -456,26 +474,19 @@
         "kind": "write"
       },
       {
-        "title": "Fetch from Licence (Payment & Retry)",
-        "query": "-- Check an existing paid lookup before placing a Razorpay order.\nSELECT TOP (1) id, status, api_attempts, used_at, amount, currency\nFROM dbo.driver_dl_lookup\nWHERE company_id = @company_id AND user_id = @actor_id AND customer_id = @customer_id\n  AND dl_number = @dl_number AND dob = @dob\n  AND (status IN ('PAID','FETCHING') OR (status = 'USED' AND used_at >= DATEADD(hour,-24,SYSDATETIMEOFFSET())))\nORDER BY created_at DESC;\n-- Payment verification and the IDSPAY POST run on the server. No driver is created until Submit.",
-        "apiKey": "dlVerifyAndFetch",
-        "endpoint": "DriverMaster/dl/verify-fetch",
+        "title": "Fetch from Licence",
+        "query": "-- 1. A licence that is already registered is refused.\nSELECT COUNT(*) AS registered FROM dbo.Driver_Master WHERE company_id = @company_id AND license_number = @dl_number AND is_deleted = 0;\n\n-- 2. A lookup used in the last 24 hours is returned again; an open one is retried.\nSELECT TOP (1) id, status, api_attempts, api_error, used_at, created_at\nFROM dbo.driver_dl_lookup\nWHERE company_id = @company_id AND user_id = @actor_id AND customer_id = @customer_id\n  AND dl_number = @dl_number AND dob = @dob\n  AND (status IN ('OPEN','PAID','FETCHING') OR (status = 'USED' AND used_at >= DATEADD(hour,-24,SYSDATETIMEOFFSET())))\nORDER BY created_at DESC;\n-- The licence API call runs on the server. No driver is created until Submit.",
+        "note": "The lookup is free. A new row starts as OPEN, is FETCHING during the call and USED after success.",
+        "apiKey": "dlFetch",
+        "endpoint": "DriverMaster/dl/fetch",
         "kind": "check"
       },
       {
         "title": "Licence lookup configuration",
-        "query": "-- Read the configured lookup fee from the driver DL API. No payment is initiated.",
+        "query": "-- Tells whether the licence lookup is configured on the server. No SQL is executed.",
         "apiKey": "dlConfig",
         "endpoint": "DriverMaster/dl/config",
         "kind": "note"
-      },
-      {
-        "title": "Create licence lookup order",
-        "query": "SELECT TOP 1 id,status,amount,currency,api_attempts,used_at FROM dbo.driver_dl_lookup WHERE company_id=@company_id AND user_id=@actor_id AND customer_id=@customer_id AND dl_number=@dl_number ORDER BY id DESC;",
-        "note": "Check reusable paid lookup before Razorpay order creation.",
-        "apiKey": "dlCreateOrder",
-        "endpoint": "DriverMaster/dl/create-order",
-        "kind": "check"
       }
     ]
   },
@@ -485,7 +496,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.Master_GST WHERE IsDeleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.Master_GST\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR GST_NAME LIKE @pattern OR HSN_CODE LIKE @pattern);\n\nSELECT *\nFROM dbo.Master_GST\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR GST_NAME LIKE @pattern OR HSN_CODE LIKE @pattern)\nORDER BY Pk_gst_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "gstList",
         "endpoint": "GST/GetGSTList",
         "kind": "check"
@@ -519,7 +531,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.State_Master WHERE IsDeleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.State_Master\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR StateName LIKE @pattern);\n\nSELECT *\nFROM dbo.State_Master\nWHERE IsDeleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR StateName LIKE @pattern)\nORDER BY StateName, StateId\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "stateList",
         "endpoint": "State/StateList",
         "kind": "check"
@@ -546,7 +559,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.RTO_Master WHERE IsDeleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.RTO_Master e\nJOIN dbo.State_Master s ON s.StateId = e.pk_StateId\nWHERE e.IsDeleted = 0 AND (@state_id IS NULL OR e.pk_StateId = @state_id)\n  AND (COALESCE(@searchText, N'') = N'' OR e.RTOCode LIKE @pattern OR e.RTOName LIKE @pattern OR s.StateName LIKE @pattern);\n\nSELECT e.RTOId, e.RTOCode, e.RTOName, s.StateId AS pk_StateId, s.StateName AS pk_StateName, e.IsDeleted\nFROM dbo.RTO_Master e\nJOIN dbo.State_Master s ON s.StateId = e.pk_StateId\nWHERE e.IsDeleted = 0 AND (@state_id IS NULL OR e.pk_StateId = @state_id)\n  AND (COALESCE(@searchText, N'') = N'' OR e.RTOCode LIKE @pattern OR e.RTOName LIKE @pattern OR s.StateName LIKE @pattern)\nORDER BY e.RTOName, e.RTOId\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "rtoList",
         "endpoint": "RTO/RTOList",
         "kind": "check"
@@ -573,7 +587,8 @@
     "events": [
       {
         "title": "Load Grid",
-        "query": "SELECT * FROM dbo.district_master WHERE status_id=1;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.district_master d\nLEFT JOIN dbo.State_Master s ON s.StateId = d.pk_state_id\nWHERE d.status_id = 1 AND (@state_id IS NULL OR d.pk_state_id = @state_id)\n  AND (COALESCE(@searchText, N'') = N'' OR d.district_name LIKE @pattern OR s.StateName LIKE @pattern);\n\nSELECT d.district_id AS city_id, d.district_name AS city_name, d.pk_state_id, s.StateName AS state_name\nFROM dbo.district_master d\nLEFT JOIN dbo.State_Master s ON s.StateId = d.pk_state_id\nWHERE d.status_id = 1 AND (@state_id IS NULL OR d.pk_state_id = @state_id)\n  AND (COALESCE(@searchText, N'') = N'' OR d.district_name LIKE @pattern OR s.StateName LIKE @pattern)\nORDER BY d.district_name, d.district_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "cityList",
         "endpoint": "State/CityList",
         "kind": "check"
@@ -680,19 +695,19 @@
         "kind": "check"
       },
       {
-        "title": "Activate / validity",
-        "query": "SELECT TOP 1 v.id,v.fk_device_id,v.current_point_type,v.customer_recharge_date,v.next_recharge_date FROM dbo.customer_device_validity v JOIN dbo.portal_device_master d ON d.device_id=v.fk_device_id WHERE d.company_id=@company_id AND d.user_id=@selected_user_id AND d.imei=@imei ORDER BY v.id DESC;",
-        "note": "Point type 1. Requires no current validity. The API inserts or updates the validity record.",
-        "apiKey": "fitmentActivate",
-        "endpoint": "Fitment/Activate",
+        "title": "Activation plan",
+        "query": "-- Plan of the newest order this device came to its owner with. @device_id and @owner_id come from the fitment device.\nSELECT TOP (1) p.period, p.valid_from, p.valid_to\nFROM dbo.account_device_request_item i\nJOIN dbo.account_device_request q ON q.id = i.request_id AND q.buyer_id = @owner_id\nJOIN dbo.account_device_plan p ON p.plan_id = q.product_id\nWHERE i.device_id = @device_id\nORDER BY i.dispatched_at DESC;",
+        "note": "The plan starts on the activation day. Activation is refused without an ordered plan, or when a custom plan is over or has not started.",
+        "apiKey": "fitmentActivationPlan",
+        "endpoint": "Fitment/GetActivationPlan",
         "kind": "check"
       },
       {
-        "title": "Recharge / extend validity",
+        "title": "Activate / validity",
         "query": "SELECT TOP 1 v.id,v.fk_device_id,v.current_point_type,v.customer_recharge_date,v.next_recharge_date FROM dbo.customer_device_validity v JOIN dbo.portal_device_master d ON d.device_id=v.fk_device_id WHERE d.company_id=@company_id AND d.user_id=@selected_user_id AND d.imei=@imei ORDER BY v.id DESC;",
-        "note": "Point type 2. Requires prior activation. Extend from the later of today or current expiry.",
-        "apiKey": "fitmentRecharge",
-        "endpoint": "Fitment/Recharge",
+        "note": "Point type 1, only once in the life of a device. The days come from the ordered plan. The API inserts or updates the validity record and saves activated_at and activated_odometer. Later validity comes from a renewal in Device Orders.",
+        "apiKey": "fitmentActivate",
+        "endpoint": "Fitment/Activate",
         "kind": "check"
       }
     ]
@@ -1082,7 +1097,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT id,code,name,status,is_deleted FROM dbo.company_master WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.company_master\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR code LIKE @pattern);\n\nSELECT id, code, name, status, is_deleted\nFROM dbo.company_master\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR code LIKE @pattern)\nORDER BY id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "companyList",
         "endpoint": "company/list",
         "kind": "check"
@@ -1119,7 +1135,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT id,company_id,name,rolename,status,is_deleted FROM dbo.role_master WHERE is_deleted=0 AND company_id=@company_id;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.role_master r\nLEFT JOIN dbo.company_master c ON c.id = r.company_id\nWHERE r.is_deleted = 0 AND r.company_id = @company_id\n  AND (COALESCE(@searchText, N'') = N'' OR r.name LIKE @pattern OR r.rolename LIKE @pattern OR c.name LIKE @pattern);\n\nSELECT r.id, r.company_id, c.name AS company_name, r.name, r.rolename, r.status, r.is_deleted\nFROM dbo.role_master r\nLEFT JOIN dbo.company_master c ON c.id = r.company_id\nWHERE r.is_deleted = 0 AND r.company_id = @company_id\n  AND (COALESCE(@searchText, N'') = N'' OR r.name LIKE @pattern OR r.rolename LIKE @pattern OR c.name LIKE @pattern)\nORDER BY r.name\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that). The API drops roles the login user cannot manage before it searches and pages, so its count can be lower.",
         "apiKey": "roleList",
         "endpoint": "role/list",
         "kind": "check"
@@ -1156,7 +1173,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT id,name,url,status,is_deleted FROM dbo.module_master WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.module_master\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR url LIKE @pattern);\n\nSELECT id, name, url, status, is_deleted\nFROM dbo.module_master\nWHERE is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR url LIKE @pattern)\nORDER BY name, id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "moduleList",
         "endpoint": "module/list",
         "kind": "check"
@@ -1257,7 +1275,7 @@
       {
         "title": "Customer devices",
         "query": "SELECT id,vehicle_no FROM dbo.customer_device WHERE CentralUserId=@selected_user_id ORDER BY id;",
-        "apiKey": "customerDeviceDDList",
+        "note": "The UI no longer calls this API.",
         "endpoint": "common/customerDeviceDDLList?user_id={user_id}",
         "kind": "check"
       },
@@ -1280,6 +1298,14 @@
         "query": "SELECT pk_device_model_id,device_model_name FROM dbo.master_device_make_model WHERE fk_device_make_id=@make_id AND is_deleted=0;",
         "apiKey": "commonDeviceModelByMakeId",
         "endpoint": "Common/GetDeviceModelListBymakeId/{makeId}",
+        "kind": "check"
+      },
+      {
+        "title": "Modules",
+        "query": "SELECT id,name FROM dbo.module_master WHERE is_deleted=0 AND status=1 ORDER BY name;",
+        "note": "Every active module, System Setup included.",
+        "apiKey": "moduleDDList",
+        "endpoint": "common/moduleDDList",
         "kind": "check"
       }
     ]
@@ -1393,6 +1419,7 @@
       {
         "title": "Load plans",
         "query": "SELECT id,module_id,plan_type,duration_days,amount,status,is_deleted FROM dbo.module_plan WHERE module_id=@module_id AND is_deleted=0;",
+        "note": "Search (plan type, amount) and paging are applied in code after this query. Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "modulePlanList",
         "endpoint": "module-plan/list",
         "kind": "check"
@@ -1435,7 +1462,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT id,name,status,is_deleted FROM dbo.reports_master WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.reports_master\nWHERE is_deleted = 0 AND (@status IS NULL OR status = @status)\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR url LIKE @pattern);\n\nSELECT id, name, url, status, is_deleted\nFROM dbo.reports_master\nWHERE is_deleted = 0 AND (@status IS NULL OR status = @status)\n  AND (COALESCE(@searchText, N'') = N'' OR name LIKE @pattern OR url LIKE @pattern)\nORDER BY name, id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "reportList",
         "endpoint": "reportMaster/get",
         "kind": "check"
@@ -1495,6 +1523,22 @@
         "kind": "check"
       },
       {
+        "title": "Overspeed summary / source events",
+        "query": "-- Speed limit: the one in Vehicle Master, else the one of the device. NULL = no overspeed alerts.\nSELECT e.fk_device_id, cd.vehicle_no, e.time_stamp, e.latitude, e.longitude, e.speed, os.overspeed_limit, e.location\nFROM dbo.tbl_eventdata_log e\nJOIN dbo.customer_device cd ON cd.id = e.fk_device_id\nOUTER APPLY (\n  SELECT COALESCE(\n    (SELECT TOP (1) mv.overspeed_limit FROM dbo.master_vehicle mv\n     WHERE mv.user_id = cd.CentralUserId AND mv.is_deleted = 0\n       AND mv.reg_no = REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), (\n         SELECT TOP (1) ar.vehicle_no FROM dbo.portal_device_master pdm\n         JOIN dbo.device_activation_request ar ON ar.fk_device_id = pdm.device_id\n         WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL\n         ORDER BY ar.id DESC)), ' ', ''), '-', '')\n     ORDER BY mv.pk_vehicle_id DESC),\n    (SELECT TOP (1) NULLIF(m.overspeed_limit, 0) FROM dbo.customer_device_meta_data m WHERE m.fk_device_id = cd.id)\n  ) AS overspeed_limit\n) os\nWHERE cd.CentralUserId = @selected_user_id AND (@device_id IS NULL OR cd.id = @device_id)\n  AND e.time_stamp >= @from_date AND e.time_stamp < @to_exclusive AND os.overspeed_limit > 0\nORDER BY e.fk_device_id, e.time_stamp;",
+        "note": "An event runs from the first point above the limit to the first point back at or below it; a gap over 1 hour ends it. Points in between are needed, so rows are not filtered by speed. Vehicles without a limit are returned separately.",
+        "apiKey": "overspeedReport",
+        "endpoint": "report/overspeedReports",
+        "kind": "check"
+      },
+      {
+        "title": "Overspeed device detail / source events",
+        "query": "-- Speed limit: the one in Vehicle Master, else the one of the device. NULL = no overspeed alerts.\nSELECT e.fk_device_id, cd.vehicle_no, e.time_stamp, e.latitude, e.longitude, e.speed, os.overspeed_limit, e.location\nFROM dbo.tbl_eventdata_log e\nJOIN dbo.customer_device cd ON cd.id = e.fk_device_id\nOUTER APPLY (\n  SELECT COALESCE(\n    (SELECT TOP (1) mv.overspeed_limit FROM dbo.master_vehicle mv\n     WHERE mv.user_id = cd.CentralUserId AND mv.is_deleted = 0\n       AND mv.reg_no = REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), (\n         SELECT TOP (1) ar.vehicle_no FROM dbo.portal_device_master pdm\n         JOIN dbo.device_activation_request ar ON ar.fk_device_id = pdm.device_id\n         WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL\n         ORDER BY ar.id DESC)), ' ', ''), '-', '')\n     ORDER BY mv.pk_vehicle_id DESC),\n    (SELECT TOP (1) NULLIF(m.overspeed_limit, 0) FROM dbo.customer_device_meta_data m WHERE m.fk_device_id = cd.id)\n  ) AS overspeed_limit\n) os\nWHERE cd.CentralUserId = @selected_user_id AND cd.id = @device_id\n  AND e.time_stamp >= @from_date AND e.time_stamp < @to_exclusive AND os.overspeed_limit > 0\nORDER BY e.fk_device_id, e.time_stamp;",
+        "note": "An event runs from the first point above the limit to the first point back at or below it; a gap over 1 hour ends it. Points in between are needed, so rows are not filtered by speed.",
+        "apiKey": "overspeedDeviceDetail",
+        "endpoint": "report/overspeedDeviceDetail",
+        "kind": "check"
+      },
+      {
         "title": "Trips / source events",
         "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
         "note": "Source rows for   tripReport: 'report/tripReports. The report handler applies its time grouping and calculations. Set @device_id to NULL for all devices of the selected user.",
@@ -1541,7 +1585,7 @@
     "events": [
       {
         "title": "Vehicle list",
-        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
+        "query": "-- Speed limit: the one in Vehicle Master, else the one of the device. NULL = no overspeed alerts.\nSELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor,os.overspeed_limit FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id\nOUTER APPLY (\n  SELECT COALESCE(\n    (SELECT TOP (1) mv.overspeed_limit FROM dbo.master_vehicle mv\n     WHERE mv.user_id = cd.CentralUserId AND mv.is_deleted = 0\n       AND mv.reg_no = REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), (\n         SELECT TOP (1) ar.vehicle_no FROM dbo.portal_device_master pdm\n         JOIN dbo.device_activation_request ar ON ar.fk_device_id = pdm.device_id\n         WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL\n         ORDER BY ar.id DESC)), ' ', ''), '-', '')\n     ORDER BY mv.pk_vehicle_id DESC),\n    (SELECT TOP (1) NULLIF(m.overspeed_limit, 0) FROM dbo.customer_device_meta_data m WHERE m.fk_device_id = cd.id)\n  ) AS overspeed_limit\n) os\nWHERE cd.CentralUserId=@selected_user_id;",
         "apiKey": "trackingVehicles",
         "endpoint": "tracking/vehicles",
         "kind": "check"
@@ -1555,7 +1599,7 @@
       },
       {
         "title": "Live stream / last known state",
-        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
+        "query": "-- Speed limit: the one in Vehicle Master, else the one of the device. NULL = no overspeed alerts.\nSELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor,os.overspeed_limit FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id\nOUTER APPLY (\n  SELECT COALESCE(\n    (SELECT TOP (1) mv.overspeed_limit FROM dbo.master_vehicle mv\n     WHERE mv.user_id = cd.CentralUserId AND mv.is_deleted = 0\n       AND mv.reg_no = REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), (\n         SELECT TOP (1) ar.vehicle_no FROM dbo.portal_device_master pdm\n         JOIN dbo.device_activation_request ar ON ar.fk_device_id = pdm.device_id\n         WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL\n         ORDER BY ar.id DESC)), ' ', ''), '-', '')\n     ORDER BY mv.pk_vehicle_id DESC),\n    (SELECT TOP (1) NULLIF(m.overspeed_limit, 0) FROM dbo.customer_device_meta_data m WHERE m.fk_device_id = cd.id)\n  ) AS overspeed_limit\n) os\nWHERE cd.CentralUserId=@selected_user_id;",
         "note": "The stream delivers live updates. This query is a snapshot.",
         "apiKey": "trackingLiveStream",
         "endpoint": "tracking/live/stream",
@@ -1563,8 +1607,8 @@
       },
       {
         "title": "Alerts / live inputs",
-        "query": "SELECT cd.id,cd.vehicle_no,cd.device_uid,le.latitude,le.longitude,le.location,le.speed,le.sos,le.tampor FROM dbo.customer_device cd LEFT JOIN dbo.tbl_last_eventdata le ON le.fk_device_id=cd.id WHERE cd.CentralUserId=@selected_user_id;",
-        "note": "The API derives SOS, tamper and overspeed alerts from recent event data.",
+        "query": "-- Speed limit: the one in Vehicle Master, else the one of the device. NULL = no overspeed alerts.\nSELECT TOP (50) cd.id, cd.vehicle_no, cd.device_uid, le.latitude, le.longitude, le.location, le.speed, le.sos, le.tampor, os.overspeed_limit, le.time_stamp\nFROM dbo.customer_device cd\nJOIN dbo.tbl_last_eventdata le ON le.fk_device_id = cd.id\nOUTER APPLY (\n  SELECT COALESCE(\n    (SELECT TOP (1) mv.overspeed_limit FROM dbo.master_vehicle mv\n     WHERE mv.user_id = cd.CentralUserId AND mv.is_deleted = 0\n       AND mv.reg_no = REPLACE(REPLACE(COALESCE(NULLIF(LTRIM(RTRIM(cd.vehicle_no)), ''), (\n         SELECT TOP (1) ar.vehicle_no FROM dbo.portal_device_master pdm\n         JOIN dbo.device_activation_request ar ON ar.fk_device_id = pdm.device_id\n         WHERE pdm.imei = cd.device_imei AND NULLIF(LTRIM(RTRIM(ar.vehicle_no)), '') IS NOT NULL\n         ORDER BY ar.id DESC)), ' ', ''), '-', '')\n     ORDER BY mv.pk_vehicle_id DESC),\n    (SELECT TOP (1) NULLIF(m.overspeed_limit, 0) FROM dbo.customer_device_meta_data m WHERE m.fk_device_id = cd.id)\n  ) AS overspeed_limit\n) os\nWHERE cd.CentralUserId = @selected_user_id\n  AND (le.sos = 1 OR le.tampor = 1 OR (os.overspeed_limit > 0 AND le.speed > os.overspeed_limit))\nORDER BY le.time_stamp DESC;",
+        "note": "The API also leaves out packets from before the activation and devices whose plan and 3 grace days are over.",
         "apiKey": "trackingAlerts",
         "endpoint": "tracking/alerts",
         "kind": "check"
@@ -1572,6 +1616,7 @@
       {
         "title": "History",
         "query": "SELECT e.fk_device_id,e.time_stamp,e.latitude,e.longitude,e.speed,e.location,e.di1 FROM dbo.tbl_eventdata_log e JOIN dbo.customer_device cd ON cd.id=e.fk_device_id WHERE cd.CentralUserId=@selected_user_id AND (@device_id IS NULL OR cd.id=@device_id) AND e.time_stamp>=@from_date AND e.time_stamp<@to_exclusive ORDER BY e.fk_device_id,e.time_stamp;",
+        "note": "The API works out stoppage, idle, trip and overspeed events from these rows.",
         "apiKey": "trackingHistory",
         "endpoint": "tracking/history",
         "kind": "check"
@@ -1584,55 +1629,48 @@
     "events": [
       {
         "title": "Vehicle list and export source",
-        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND is_deleted=0 ORDER BY pk_vehicle_id DESC;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 500 (max 1000).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.master_vehicle v\nLEFT JOIN dbo.State_Master s ON s.StateId = v.fk_state_id\nWHERE v.company_id = @company_id AND v.user_id = @selected_user_id AND v.is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR v.reg_no LIKE @pattern OR v.chassis_no LIKE @pattern OR v.engine_no LIKE @pattern OR v.owner_name LIKE @pattern OR v.manufacturer_name LIKE @pattern OR v.model LIKE @pattern OR v.vehicle_class LIKE @pattern OR v.fuel_type LIKE @pattern OR s.StateName LIKE @pattern);\n\nSELECT v.pk_vehicle_id, v.user_id, v.reg_no, v.vehicle_class, v.manufacturer_name, v.model, v.fuel_type, s.StateName AS state_name,\n       v.reg_date, v.rc_expiry_date, v.fitness_upto, v.insurance_upto, v.overspeed_limit, v.is_deleted\nFROM dbo.master_vehicle v\nLEFT JOIN dbo.State_Master s ON s.StateId = v.fk_state_id\nWHERE v.company_id = @company_id AND v.user_id = @selected_user_id AND v.is_deleted = 0\n  AND (COALESCE(@searchText, N'') = N'' OR v.reg_no LIKE @pattern OR v.chassis_no LIKE @pattern OR v.engine_no LIKE @pattern OR v.owner_name LIKE @pattern OR v.manufacturer_name LIKE @pattern OR v.model LIKE @pattern OR v.vehicle_class LIKE @pattern OR v.fuel_type LIKE @pattern OR s.StateName LIKE @pattern)\nORDER BY v.CreatedDate DESC, v.pk_vehicle_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Always paged; this API allows up to 1000 rows a page.",
         "apiKey": "vehicleList",
         "endpoint": "VehicleMaster/GetVehicleMasterList",
         "kind": "check"
       },
       {
         "title": "Create / check registration",
-        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND reg_no=@reg_no;",
-        "note": "Validate customer and normalized registration, chassis and engine values before insert.",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,overspeed_limit,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND reg_no=@reg_no;",
+        "note": "Validate customer and normalized registration, chassis and engine values before insert. overspeed_limit is 1 to 200 km/h, or NULL for no overspeed alerts.",
         "apiKey": "addVehicle",
         "endpoint": "VehicleMaster/AddVehicleMaster",
         "kind": "check"
       },
       {
         "title": "Edit / check updated vehicle",
-        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,overspeed_limit,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
         "apiKey": "updateVehicle",
         "endpoint": "VehicleMaster/UpdateVehicleMaster",
         "kind": "check"
       },
       {
         "title": "Delete / check soft delete",
-        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
+        "query": "SELECT pk_vehicle_id,user_id,reg_no,vehicle_class,manufacturer_name,model,reg_date,rc_expiry_date,fitness_upto,insurance_upto,overspeed_limit,is_deleted FROM dbo.master_vehicle WHERE company_id=@company_id AND user_id=@selected_user_id AND pk_vehicle_id=@vehicle_id;",
         "note": "Check is_deleted after removal.",
         "apiKey": "deleteVehicle",
         "endpoint": "VehicleMaster/DeleteVehicleMaster",
         "kind": "check"
       },
       {
-        "title": "RC lookup fee",
-        "query": "-- VahanConfig reads the configured RC lookup price. It does not initiate a charge.",
+        "title": "RC lookup configuration",
+        "query": "-- Tells whether the Vahan RC lookup is configured on the server. No SQL is executed.",
         "apiKey": "vahanConfig",
         "endpoint": "VehicleMaster/VahanConfig",
         "kind": "note"
       },
       {
-        "title": "Create Razorpay order / check retry",
-        "query": "SELECT id,vehicle_num,amount,currency,razorpay_order_id,status,api_attempts,created_at,paid_at,used_at FROM dbo.vahan_rc_lookup WHERE company_id=@company_id AND user_id=@actor_id AND vehicle_num=@vehicle_num ORDER BY created_at DESC;",
-        "note": "Check reusable paid lookup first. New gateway orders are stored with CREATED status.",
-        "apiKey": "vahanCreateOrder",
-        "endpoint": "VehicleMaster/VahanCreateOrder",
-        "kind": "check"
-      },
-      {
-        "title": "Verify payment and fetch RC",
-        "query": "SELECT id,vehicle_num,amount,currency,razorpay_order_id,status,api_attempts,created_at,paid_at,used_at FROM dbo.vahan_rc_lookup WHERE company_id=@company_id AND user_id=@actor_id AND razorpay_order_id=@order_id;",
-        "note": "Verify payment in vahanRcService.js before contacting Vahan. Check PAID or FAILED and retry count. Fetched RC data is separate from saving master_vehicle.",
-        "apiKey": "vahanVerifyAndFetch",
-        "endpoint": "VehicleMaster/VahanVerifyAndFetch",
+        "title": "Fetch RC details",
+        "query": "-- 1. A vehicle that is already in Vehicle Master is refused.\nSELECT COUNT(*) AS registered FROM dbo.master_vehicle WHERE company_id=@company_id AND reg_no=@vehicle_num AND is_deleted=0;\n\n-- 2. A lookup used in the last 24 hours is returned again; an open one is retried.\nSELECT id,vehicle_num,user_id,status,api_attempts,api_error,created_at,used_at FROM dbo.vahan_rc_lookup WHERE company_id=@company_id AND vehicle_num=@vehicle_num ORDER BY created_at DESC;",
+        "note": "The lookup is free. A new row starts as OPEN and is USED after success. Fetched RC data is separate from saving master_vehicle.",
+        "apiKey": "vahanFetch",
+        "endpoint": "VehicleMaster/VahanFetch",
         "kind": "check"
       }
     ]
@@ -1643,7 +1681,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT pk_category_id,category_name,is_active,is_deleted FROM dbo.master_plan_category WHERE is_deleted=0;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.master_plan_category\nWHERE is_deleted = 0 AND is_active = 1\n  AND (COALESCE(@searchText, N'') = N'' OR category_name LIKE @pattern OR action_name LIKE @pattern);\n\nSELECT pk_category_id, category_name, action_name, is_active, is_deleted\nFROM dbo.master_plan_category\nWHERE is_deleted = 0 AND is_active = 1\n  AND (COALESCE(@searchText, N'') = N'' OR category_name LIKE @pattern OR action_name LIKE @pattern)\nORDER BY pk_category_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that). A non-admin gets only categories mapped to them in customer_service_mapping.",
         "apiKey": "planCategoryList",
         "endpoint": "DevicePlan/GetPlanCategoryList",
         "kind": "check"
@@ -1680,7 +1719,8 @@
     "events": [
       {
         "title": "Load grid",
-        "query": "SELECT pk_sub_category_id,fk_category_id,sub_category_name,days,extra_days,plan_rate,is_active,is_deleted FROM dbo.maste_plan_sub_category WHERE is_deleted=0 AND fk_category_id=@category_id;",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.master_plan_category cat\nJOIN dbo.maste_plan_sub_category sub ON sub.fk_category_id = cat.pk_category_id\nWHERE cat.is_deleted = 0 AND cat.is_active = 1 AND sub.is_deleted = 0 AND sub.is_active = 1\n  AND (COALESCE(@searchText, N'') = N'' OR cat.category_name LIKE @pattern OR sub.sub_category_name LIKE @pattern OR sub.validityInDays LIKE @pattern);\n\nSELECT cat.pk_category_id AS plan_category_id, cat.category_name, sub.pk_sub_category_id, sub.sub_category_name, sub.validityInDays\nFROM dbo.master_plan_category cat\nJOIN dbo.maste_plan_sub_category sub ON sub.fk_category_id = cat.pk_category_id\nWHERE cat.is_deleted = 0 AND cat.is_active = 1 AND sub.is_deleted = 0 AND sub.is_active = 1\n  AND (COALESCE(@searchText, N'') = N'' OR cat.category_name LIKE @pattern OR sub.sub_category_name LIKE @pattern OR sub.validityInDays LIKE @pattern)\nORDER BY sub.pk_sub_category_id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "planSubCategoryList",
         "endpoint": "DevicePlanSubCategory/GetPlanSubCategoryList",
         "kind": "check"
@@ -1762,6 +1802,7 @@
       {
         "title": "Create Fitment",
         "query": "-- One transaction. @device_id, @owner_id and @company_id come from the scoped device.\n-- @actor_id comes from session. @now and @invoice_no are server-generated.\n-- @rc_document and @aadhar_document are stored asset paths.\nINSERT INTO dbo.device_activation_request (company_id, user_id, fk_device_id, fk_state_id, fk_rto_id, fk_state_backend_map, permit_holder_name, permit_holder_mobile, permit_holder_address, permit_holder_aadhar, fk_registration_type, vehicle_no, vehicle_mfg_year, vehicle_chassis_no, vehicle_engine_no, vehicle_make, vehicle_model, rc_document, aadhar_document, fk_created_by, creation_time, last_update_on, fk_owner_id)\nVALUES (@company_id, @owner_id, @device_id, @state_id, @rto_id, @state_backend_map_id, @customer_name, @mobile, @address, @aadhaar, @registration_type_id, @vehicle_no, @registration_year, @chassis_no, @engine_no, @vehicle_make, @vehicle_model, @rc_document, @aadhar_document, @actor_id, @now, @now, @owner_id);\n-- Bind @ar_id to the generated device_activation_request.id.\nINSERT INTO dbo.device_activation_request_status (fk_ar_id, fk_status, comment, creation_time, last_update_time)\nVALUES (@ar_id, 0, 'Pending', @now, @now);\nINSERT INTO dbo.oem_fitment_certificate_details (fk_ar_id, invoice_no, invoice_date, calibration_date, recalibration, panic_count, Installation_date, type_tac_no, creation_time, last_update_time)\nVALUES (@ar_id, @invoice_no, @invoice_date, @calibration_date, @recalibration, @panic_count, @installation_date, @type_tac_no, @now, @now);\nINSERT INTO dbo.ar_certificate (fk_ar_id, backend_certificate, authority_certificate, creation_time, last_update_on)\nVALUES (@ar_id, NULL, NULL, @now, @now);",
+        "note": "A new request for an inactive device (is_active = 0) is refused.",
         "apiKey": "addActivationInfo",
         "endpoint": "Device/AddActivationInfo",
         "kind": "write"
@@ -1769,13 +1810,15 @@
       {
         "title": "IMEI Lookup / Registration Type dropdown",
         "query": "SELECT device_id, user_id, company_id, imei, iccid FROM dbo.portal_device_master WHERE user_id=@customer_id AND imei=@device_imei AND is_deleted=0;\nSELECT * FROM dbo.registration_type_master;",
+        "note": "An inactive device (is_active = 0) is refused.",
         "apiKey": "getActivationInfo",
         "endpoint": "Device/GetActivationInfo",
         "kind": "check"
       },
       {
         "title": "Load Grid",
-        "query": "SELECT ar.id,ar.user_id,d.imei,d.iccid,s.fk_status,v.next_recharge_date FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.is_deleted=0 AND ar.company_id=@company_id AND (@selected_user_id IS NULL OR ar.user_id=@selected_user_id OR d.user_id=@selected_user_id);",
+        "query": "SELECT ar.id,ar.user_id,d.imei,d.iccid,s.fk_status,v.next_recharge_date FROM dbo.device_activation_request ar JOIN dbo.portal_device_master d ON d.device_id=ar.fk_device_id JOIN dbo.device_activation_request_status s ON s.fk_ar_id=ar.id OUTER APPLY (SELECT TOP 1 next_recharge_date FROM dbo.customer_device_validity WHERE fk_device_id=d.device_id ORDER BY id DESC) v WHERE d.is_deleted=0 AND ar.company_id=@company_id AND (@selected_user_id IS NULL OR ar.user_id=@selected_user_id OR d.user_id=@selected_user_id) AND (COALESCE(@searchText,'')='' OR d.imei LIKE '%'+@searchText+'%' OR d.iccid LIKE '%'+@searchText+'%' OR d.uid LIKE '%'+@searchText+'%' OR ar.vehicle_no LIKE '%'+@searchText+'%' OR ar.permit_holder_name LIKE '%'+@searchText+'%' OR CAST(ar.id AS varchar(20))=@searchText);",
+        "note": "Search also finds a request by its exact ID.",
         "apiKey": "activationRequestList",
         "endpoint": "Device/ActivationRequestList",
         "kind": "check"
@@ -1869,8 +1912,8 @@
       },
       {
         "title": "Load activation list",
-        "query": "SELECT pk_parent_request_id,posted_date,srId,srStatus,cardCount,actionRequested,closureDate FROM dbo.senso_request_parent WHERE company_id=@company_id ORDER BY posted_date DESC;",
-        "note": "Provider request and response are handled by sensoriseService.js. Check local request status by SR ID.",
+        "query": "-- @searchText defaults to N'', @pageNumber to 1, @pageSize to 25 (max 200).\nDECLARE @pattern nvarchar(362) = N'%' + REPLACE(REPLACE(REPLACE(\n  LEFT(LTRIM(RTRIM(COALESCE(@searchText, N''))), 120), N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';\n\nSELECT COUNT(*) AS [totalCount]\nFROM dbo.senso_request_parent p\nWHERE p.company_id = @company_id\n  AND (COALESCE(@searchText, N'') = N'' OR p.srId LIKE @pattern OR p.srStatus LIKE @pattern OR p.pk_parent_request_id LIKE @pattern OR p.customerId LIKE @pattern OR p.apiResponseCode LIKE @pattern OR p.apiResponseMsg LIKE @pattern OR p.failReason LIKE @pattern OR p.pk_parent_request_id IN (SELECT c.fk_parent_id FROM dbo.senso_request_child_ccoEntity c WHERE c.iccid LIKE @pattern));\n\nSELECT p.pk_parent_request_id, p.posted_date, p.srId, p.srStatus, p.cardCount, p.actionRequested, p.closureDate\nFROM dbo.senso_request_parent p\nWHERE p.company_id = @company_id\n  AND (COALESCE(@searchText, N'') = N'' OR p.srId LIKE @pattern OR p.srStatus LIKE @pattern OR p.pk_parent_request_id LIKE @pattern OR p.customerId LIKE @pattern OR p.apiResponseCode LIKE @pattern OR p.apiResponseMsg LIKE @pattern OR p.failReason LIKE @pattern OR p.pk_parent_request_id IN (SELECT c.fk_parent_id FROM dbo.senso_request_child_ccoEntity c WHERE c.iccid LIKE @pattern))\nORDER BY p.posted_date DESC, p.pk_parent_request_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "Search also covers the ICCIDs of a request. A Super Admin sees every company. Without pageNo the API returns every row (dropdowns and the mobile app use that).",
         "apiKey": "getCommercialActivationList",
         "endpoint": "Sensorise/GetCommercialActivationList",
         "kind": "check"
@@ -1932,6 +1975,252 @@
         "note": "Check request and SIM state, rejection of the original posting and credit to the wallet.",
         "apiKey": "rejectSimRequest",
         "endpoint": "SimDashboard/RejectSimRequest",
+        "kind": "check"
+      }
+    ]
+  },
+  {
+    "id": "account",
+    "name": "Account (points and payments)",
+    "events": [
+      {
+        "title": "Summary / balance",
+        "query": "SELECT wallet_id, wallet_balance, wallet_status FROM dbo.user_wallets WHERE user_id = @actor_id AND company_id = @company_id;\n\nSELECT (SELECT COUNT(*) FROM dbo.account_topup WHERE buyer_id = @actor_id AND status = 'PENDING') AS my_pending_topups,\n       (SELECT ISNULL(SUM(amount), 0) FROM dbo.account_topup WHERE buyer_id = @actor_id AND status = 'PENDING') AS my_pending_points,\n       (SELECT COUNT(*) FROM dbo.account_device_request WHERE buyer_id = @actor_id AND status IN ('PENDING','ACCEPTED','PARTIAL')) AS my_open_requests,\n       (SELECT ISNULL(SUM(dispatched_qty), 0) FROM dbo.account_device_request WHERE buyer_id = @actor_id) AS devices_received,\n       (SELECT COUNT(*) FROM dbo.account_topup WHERE seller_id = @actor_id AND status = 'PENDING') AS buyer_pending_topups,\n       (SELECT COUNT(*) FROM dbo.account_device_request WHERE seller_id = @actor_id AND status IN ('PENDING','ACCEPTED','PARTIAL')) AS buyer_open_requests,\n       (SELECT ISNULL(SUM(amount), 0) FROM dbo.account_topup WHERE seller_id = @actor_id AND status = 'APPROVED') AS received_total,\n       (SELECT ISNULL(SUM(dispatched_qty), 0) FROM dbo.account_device_request WHERE seller_id = @actor_id) AS devices_sold,\n       (SELECT COUNT(*) FROM dbo.portal_device_master WHERE user_id = @actor_id AND is_deleted = 0 AND is_active = 1) AS stock;",
+        "note": "1 rupee = 1 point. The API shows the buying part, the selling part or both, by role. Admin has no account.",
+        "apiKey": "accountSummary",
+        "endpoint": "Account/Summary",
+        "kind": "check"
+      },
+      {
+        "title": "Passbook",
+        "query": "-- @pageNumber defaults to 1, @pageSize to 10 (max 100).\n-- @type: CREDIT, DEBIT or NULL. @from_date and @to_exclusive are IST days or NULL.\nSELECT x.*, COUNT(*) OVER () AS total_rows FROM (\n  SELECT t.transaction_id, t.transaction_type, t.amount, t.description, t.transaction_time,\n         SUM(CASE WHEN t.transaction_type = 'CREDIT' THEN t.amount ELSE -t.amount END)\n           OVER (ORDER BY t.transaction_time, t.transaction_id ROWS UNBOUNDED PRECEDING) AS balance_after\n  FROM dbo.user_wallet_transactions t\n  JOIN dbo.user_wallets w ON w.wallet_id = t.wallet_id\n  WHERE w.user_id = @actor_id AND w.company_id = @company_id\n) x\nWHERE (@type IS NULL OR x.transaction_type = @type)\n  AND (@from_date IS NULL OR x.transaction_time >= @from_date) AND (@to_exclusive IS NULL OR x.transaction_time < @to_exclusive)\nORDER BY x.transaction_time DESC, x.transaction_id DESC\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "accountPassbook",
+        "endpoint": "Account/Passbook",
+        "kind": "check"
+      },
+      {
+        "title": "Buyers and their points",
+        "query": "SELECT u.id, COALESCE(NULLIF(p.org_name, ''), NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))), ''), u.user_name) AS name, u.contact, r.name AS role_name, r.rolename, ISNULL(w.wallet_balance, 0) AS balance,\n       (SELECT ISNULL(SUM(t.amount), 0) FROM dbo.account_topup t WHERE t.buyer_id = u.id AND t.seller_id = @actor_id AND t.status = 'APPROVED') AS paid,\n       (SELECT ISNULL(SUM(q.dispatched_qty), 0) FROM dbo.account_device_request q WHERE q.buyer_id = u.id AND q.seller_id = @actor_id) AS devices\nFROM dbo.user_master u\nJOIN dbo.role_master r ON r.id = u.role_id\nLEFT JOIN dbo.user_profile p ON p.user_id = u.id\nLEFT JOIN dbo.user_wallets w ON w.user_id = u.id AND w.company_id = u.company_id\nWHERE u.parentId = @actor_id AND u.is_deleted = 0\nORDER BY name;",
+        "note": "Sellers only. The API finds the direct users in code and keeps only buyer roles, so its list can differ from this parentId filter.",
+        "apiKey": "accountBuyers",
+        "endpoint": "Account/Buyers",
+        "kind": "check"
+      },
+      {
+        "title": "Save UPI ID",
+        "query": "UPDATE dbo.account_upi SET upi_id=@upi_id, payee_name=@payee_name, updated_at=@now WHERE user_id=@actor_id;\n-- When there is no row yet:\nINSERT INTO dbo.account_upi (user_id, upi_id, payee_name, updated_at) VALUES (@actor_id, @upi_id, @payee_name, @now);",
+        "note": "Sellers only.",
+        "apiKey": "accountSaveUpi",
+        "endpoint": "Account/SaveUpi",
+        "kind": "write"
+      },
+      {
+        "title": "UPI QR code",
+        "query": "SELECT user_id, upi_id, payee_name, updated_at FROM dbo.account_upi WHERE user_id = @seller_id;",
+        "note": "The payment link and QR code are made in code for the amount. @seller_id is the direct seller of the login user.",
+        "apiKey": "accountUpiQr",
+        "endpoint": "Account/UpiQr",
+        "kind": "check"
+      },
+      {
+        "title": "Payments list",
+        "query": "-- @pageNumber defaults to 1, @pageSize to 10 (max 100).\n-- @side: 'sent' = my own, 'received' = those of my buyers (sellers only).\nSELECT t.id, t.amount, CASE WHEN t.upi_id = 'CASH' THEN 'CASH' ELSE 'UPI' END AS mode, t.utr, t.upi_id, t.status, t.reason, t.created_at, t.action_at,\n       COALESCE(NULLIF(p.org_name, ''), NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))), ''), u.user_name) AS party_name, u.contact AS party_contact, COUNT(*) OVER () AS total_rows\nFROM dbo.account_topup t\nJOIN dbo.user_master u ON u.id = CASE WHEN @side = 'received' THEN t.buyer_id ELSE t.seller_id END\nLEFT JOIN dbo.user_profile p ON p.user_id = u.id\nWHERE ((@side = 'received' AND t.seller_id = @actor_id) OR (@side <> 'received' AND t.buyer_id = @actor_id))\n  AND (@status IS NULL OR t.status = @status)\nORDER BY CASE WHEN t.status = 'PENDING' THEN 0 ELSE 1 END, t.created_at DESC, t.id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "accountTopups",
+        "endpoint": "Account/Topups",
+        "kind": "check"
+      },
+      {
+        "title": "Add payment",
+        "query": "-- UPI: @utr is the 12-digit UTR and @upi_id the seller's UPI ID. Cash: @utr is a generated slip number and @upi_id is 'CASH'.\nINSERT INTO dbo.account_topup (id, company_id, buyer_id, seller_id, amount, utr, upi_id, status, created_at)\nVALUES (@id, @company_id, @actor_id, @seller_id, @amount, @utr, @upi_id, 'PENDING', @now);",
+        "note": "No points are added yet. A UTR can be used once unless its payment was rejected.",
+        "apiKey": "accountAddTopup",
+        "endpoint": "Account/AddTopup",
+        "kind": "write"
+      },
+      {
+        "title": "Confirm or reject payment",
+        "query": "-- Run in one transaction. @new_status: APPROVED or REJECTED. Zero rows changed means it is not pending any more.\nUPDATE dbo.account_topup SET status=@new_status, reason=@reason, action_at=@now WHERE id=@topup_id AND seller_id=@actor_id AND status='PENDING';\n-- Only when approved; @points is the amount of the payment.\n-- Wallet of @buyer_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance+@points, updated_at=@now\nWHERE user_id=@buyer_id AND company_id=@company_id AND wallet_status='Active';\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'CREDIT', @points, @description, @now, @actor_id, @actor_id, @now, 'SUCCESS', @actor_id\nFROM dbo.user_wallets WHERE user_id=@buyer_id AND company_id=@company_id;",
+        "note": "Sellers only. A rejection needs a reason.",
+        "apiKey": "accountDecideTopup",
+        "endpoint": "Account/DecideTopup",
+        "kind": "write"
+      }
+    ]
+  },
+  {
+    "id": "account-device-plans",
+    "name": "Device Plans (Manufacturer)",
+    "events": [
+      {
+        "title": "Load plans and stock",
+        "query": "SELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @actor_id AND p.is_active = 1\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;\n\nSELECT fk_device_make_id, fk_device_model_id, COUNT(*) AS stock FROM dbo.portal_device_master\nWHERE user_id = @actor_id AND is_deleted = 0 AND is_active = 1 GROUP BY fk_device_make_id, fk_device_model_id;",
+        "note": "Manufacturer only.",
+        "apiKey": "accountDevicePlans",
+        "endpoint": "Account/DevicePlans",
+        "kind": "check"
+      },
+      {
+        "title": "Save plan",
+        "query": "-- Run in one transaction. An edit closes the old plan and adds a new one, so old orders keep theirs.\nUPDATE dbo.account_device_plan SET is_active=0, closed_at=@now WHERE plan_id=@old_plan_id AND seller_id=@actor_id AND is_active=1;\nINSERT INTO dbo.account_device_plan (seller_id, make_id, model_id, period, valid_from, valid_to, price, is_active, created_at)\nVALUES (@actor_id, @make_id, @model_id, @period, @valid_from, @valid_to, @price, 1, @now);\n-- Bind @plan_id to the generated account_device_plan.plan_id.\nINSERT INTO dbo.account_device_plan_gst (plan_id, gst_id) VALUES (@plan_id, @gst_id);",
+        "note": "Period: MONTHLY, QUARTERLY, HALF_YEARLY, ANNUAL or CUSTOM; only CUSTOM has dates. The Manufacturer needs a state in the profile.",
+        "apiKey": "accountSaveDevicePlan",
+        "endpoint": "Account/SaveDevicePlan",
+        "kind": "write"
+      },
+      {
+        "title": "Delete plan",
+        "query": "UPDATE dbo.account_device_plan SET is_active=0, closed_at=@now WHERE plan_id=@plan_id AND seller_id=@actor_id AND is_active=1;",
+        "note": "Orders already placed are not affected.",
+        "apiKey": "accountDeleteDevicePlan",
+        "endpoint": "Account/DeleteDevicePlan",
+        "kind": "write"
+      }
+    ]
+  },
+  {
+    "id": "device-orders",
+    "name": "Device Orders",
+    "events": [
+      {
+        "title": "Plans to order",
+        "query": "-- @today is the IST day.\nSELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @plan_owner_id AND p.is_active = 1 AND (p.valid_to IS NULL OR p.valid_to >= @today)\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;\n\n-- Stock of the seller; for a dealer's customer also run it for @plan_owner_id.\nSELECT fk_device_make_id, fk_device_model_id, COUNT(*) AS stock FROM dbo.portal_device_master\nWHERE user_id = @seller_id AND is_deleted = 0 AND is_active = 1 GROUP BY fk_device_make_id, fk_device_model_id;",
+        "note": "@seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "apiKey": "accountCatalog",
+        "endpoint": "Account/Catalog",
+        "kind": "check"
+      },
+      {
+        "title": "Bill before ordering",
+        "query": "SELECT p.plan_id, p.price, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.plan_id = @plan_id AND p.seller_id = @plan_owner_id AND p.is_active = 1;\n\nSELECT pr.pk_state_id AS seller_state_id, s.StateName AS seller_state, pr.gst_no FROM dbo.user_profile pr\nJOIN dbo.State_Master s ON s.StateId = pr.pk_state_id WHERE pr.user_id = @seller_id;\n\nSELECT ShipingId, pk_state_id AS ship_state_id FROM dbo.Shipping_Address WHERE ShipingId = @shipping_id AND user_id = @actor_id AND IsDeleted = 0;",
+        "note": "Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "apiKey": "accountOrderBill",
+        "endpoint": "Account/OrderBill",
+        "kind": "check"
+      },
+      {
+        "title": "Load orders",
+        "query": "-- @pageNumber defaults to 1, @pageSize to 10 (max 100).\n-- @side: 'sent' = my own, 'received' = those of my buyers (sellers only).\n-- @status: one status or NULL. The API accepts several.\nSELECT q.id, q.request_no, q.product_name, q.quantity, q.dispatched_qty, q.rate, d.period, d.valid_from, d.valid_to,\n       b.ship_name, b.ship_address, b.ship_city, b.ship_state, b.ship_pin, b.ship_contact, b.ship_mobile, b.seller_state, b.seller_gst_no,\n       b.is_intra_state, b.hsn_code, b.cgst_amount, b.sgst_amount, b.igst_amount,\n       q.taxable, q.gst_amount, q.total, q.refunded, q.status, q.remarks, q.reason, q.created_at, q.updated_at,\n       COALESCE(NULLIF(p.org_name, ''), NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))), ''), u.user_name) AS party_name, u.contact AS party_contact, COUNT(*) OVER () AS total_rows\nFROM dbo.account_device_request q\nLEFT JOIN dbo.account_device_plan d ON d.plan_id = q.product_id\nLEFT JOIN dbo.account_order_bill b ON b.request_id = q.id\nJOIN dbo.user_master u ON u.id = CASE WHEN @side = 'received' THEN q.buyer_id ELSE q.seller_id END\nLEFT JOIN dbo.user_profile p ON p.user_id = u.id\nWHERE ((@side = 'received' AND q.seller_id = @actor_id) OR (@side <> 'received' AND q.buyer_id = @actor_id))\n  AND (@status IS NULL OR q.status = @status)\nORDER BY CASE WHEN q.status IN ('PENDING','ACCEPTED','PARTIAL') THEN 0 ELSE 1 END, q.created_at DESC, q.id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "note": "account_device_request.product_id holds the plan_id.",
+        "apiKey": "accountRequests",
+        "endpoint": "Account/Requests",
+        "kind": "check"
+      },
+      {
+        "title": "Devices of an order",
+        "query": "-- Devices already sent.\nSELECT i.device_id, i.uid, i.imei, i.docket_no, i.dispatched_at, v.next_recharge_date AS valid_to\nFROM dbo.account_device_request_item i\nJOIN dbo.account_device_request q ON q.id = i.request_id AND (q.buyer_id = @actor_id OR q.seller_id = @actor_id)\nOUTER APPLY (SELECT TOP (1) cv.next_recharge_date FROM dbo.customer_device_validity cv WHERE cv.fk_device_id = i.device_id ORDER BY cv.id DESC) v\nWHERE i.request_id = @request_id\nORDER BY i.dispatched_at, i.imei;\n\n-- Stock the seller can choose from, only while the order is ACCEPTED or PARTIAL.\nSELECT TOP (1000) d.device_id, d.uid, d.imei, d.iccid\nFROM dbo.account_device_request q\nJOIN dbo.account_device_plan p ON p.plan_id = q.product_id\nJOIN dbo.portal_device_master d ON d.user_id = q.seller_id AND d.fk_device_make_id = p.make_id AND d.fk_device_model_id = p.model_id\nWHERE q.id = @request_id AND q.seller_id = @actor_id AND q.status IN ('ACCEPTED','PARTIAL') AND d.is_active = 1 AND d.is_deleted = 0\nORDER BY d.device_id;",
+        "apiKey": "accountRequestDevices",
+        "endpoint": "Account/RequestDevices",
+        "kind": "check"
+      },
+      {
+        "title": "Place order",
+        "query": "-- Run in one transaction. @request_no is DR- and the next number, taken under an application lock. @points is the bill total.\nINSERT INTO dbo.account_device_request (id, request_no, company_id, buyer_id, seller_id, product_id, product_name, quantity, dispatched_qty, rate, gst_percent, taxable, gst_amount, total, refunded, status, remarks, created_at, updated_at)\nVALUES (@id, @request_no, @company_id, @actor_id, @seller_id, @plan_id, @product_name, @quantity, 0, @rate, @gst_percent, @taxable, @gst_amount, @points, 0, 'PENDING', @remarks, @now, @now);\nINSERT INTO dbo.account_order_bill (request_id, shipping_id, ship_name, ship_address, ship_city, ship_state_id, ship_state, ship_pin, ship_contact, ship_mobile, seller_state_id, seller_state, seller_gst_no, is_intra_state, hsn_code, cgst_percent, sgst_percent, igst_percent, cgst_amount, sgst_amount, igst_amount)\nVALUES (@id, @shipping_id, @ship_name, @ship_address, @ship_city, @ship_state_id, @ship_state, @ship_pin, @ship_contact, @ship_mobile, @seller_state_id, @seller_state, @seller_gst_no, @is_intra_state, @hsn_code, @cgst_percent, @sgst_percent, @igst_percent, @cgst_amount, @sgst_amount, @igst_amount);\n-- Wallet of @actor_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance-@points, updated_at=@now\nWHERE user_id=@actor_id AND company_id=@company_id AND wallet_status='Active' AND wallet_balance-@points>=0;\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'DEBIT', @points, @description, @now, @actor_id, @actor_id, @now, 'SUCCESS', @seller_id\nFROM dbo.user_wallets WHERE user_id=@actor_id AND company_id=@company_id;",
+        "note": "Quantity 1 to 1000. Refused when the total differs from the bill the buyer saw. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "apiKey": "accountAddRequest",
+        "endpoint": "Account/AddRequest",
+        "kind": "write"
+      },
+      {
+        "title": "Accept order",
+        "query": "UPDATE dbo.account_device_request SET status='ACCEPTED', updated_at=@now WHERE id=@request_id AND seller_id=@actor_id AND status='PENDING';",
+        "apiKey": "accountAcceptRequest",
+        "endpoint": "Account/AcceptRequest",
+        "kind": "write"
+      },
+      {
+        "title": "Send devices",
+        "query": "-- Run in one transaction, only for an ACCEPTED or PARTIAL order. Repeat the first UPDATE and the INSERT for each selected device.\nSELECT * FROM dbo.account_device_request WITH (UPDLOCK, ROWLOCK) WHERE id=@request_id AND seller_id=@actor_id;\nUPDATE dbo.portal_device_master SET assigned_by_user_id=@actor_id, user_id=@buyer_id, updated_by=@actor_id, updated_date=@now\nWHERE device_id=@device_id AND user_id=@actor_id AND fk_device_make_id=@make_id AND fk_device_model_id=@model_id AND is_active=1 AND is_deleted=0;\nINSERT INTO dbo.account_device_request_item (id, request_id, device_id, uid, imei, docket_no, dispatched_at)\nVALUES (NEWID(), @request_id, @device_id, @uid, @imei, @docket_no, @now);\nUPDATE dbo.account_device_request SET dispatched_qty=dispatched_qty+@sent, status=CASE WHEN dispatched_qty+@sent=quantity THEN 'DISPATCHED' ELSE 'PARTIAL' END, updated_at=@now WHERE id=@request_id;\n-- Backend also calls its customer-device linking helper in the same transaction.",
+        "apiKey": "accountDispatchRequest",
+        "endpoint": "Account/DispatchRequest",
+        "kind": "write"
+      },
+      {
+        "title": "Reject order",
+        "query": "-- Run in one transaction.\nSELECT * FROM dbo.account_device_request WITH (UPDLOCK, ROWLOCK) WHERE id=@request_id AND seller_id=@actor_id;\nUPDATE dbo.account_device_request SET status=CASE WHEN dispatched_qty>0 THEN 'CLOSED' ELSE 'REJECTED' END, reason=@reason, refunded=@points, updated_at=@now WHERE id=@request_id;\n-- Wallet of @buyer_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance+@points, updated_at=@now\nWHERE user_id=@buyer_id AND company_id=@company_id AND wallet_status='Active';\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'CREDIT', @points, CONCAT('Refund for ', @request_no, ': ', @left, ' device(s) not sent'), @now, @actor_id, @actor_id, @now, 'SUCCESS', @buyer_id\nFROM dbo.user_wallets WHERE user_id=@buyer_id AND company_id=@company_id;",
+        "note": "Seller only, for PENDING, ACCEPTED or PARTIAL orders; needs a reason. @points is the part of the total for unsent devices.",
+        "apiKey": "accountRejectRequest",
+        "endpoint": "Account/RejectRequest",
+        "kind": "write"
+      },
+      {
+        "title": "Cancel order",
+        "query": "-- Run in one transaction.\nSELECT * FROM dbo.account_device_request WITH (UPDLOCK, ROWLOCK) WHERE id=@request_id AND buyer_id=@actor_id;\nUPDATE dbo.account_device_request SET status='CANCELLED', reason=@reason, refunded=@points, updated_at=@now WHERE id=@request_id;\n-- Wallet of @buyer_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance+@points, updated_at=@now\nWHERE user_id=@buyer_id AND company_id=@company_id AND wallet_status='Active';\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'CREDIT', @points, CONCAT('Refund for ', @request_no, ': ', @left, ' device(s) not sent'), @now, @actor_id, @actor_id, @now, 'SUCCESS', @buyer_id\nFROM dbo.user_wallets WHERE user_id=@buyer_id AND company_id=@company_id;",
+        "note": "Buyer only, while the order is PENDING. All points go back.",
+        "apiKey": "accountCancelRequest",
+        "endpoint": "Account/CancelRequest",
+        "kind": "write"
+      }
+    ]
+  },
+  {
+    "id": "shipping-address",
+    "name": "Shipping Address",
+    "events": [
+      {
+        "title": "Load addresses",
+        "query": "SELECT a.ShipingId, a.OrgName, a.Address, a.PinCode, a.contact_person_name, a.contact_person_mobile, a.contact_person_email, a.isDefault, s.StateName AS state_name, c.district_name AS city_name\nFROM dbo.Shipping_Address a\nLEFT JOIN dbo.State_Master s ON s.StateId = a.pk_state_id\nLEFT JOIN dbo.district_master c ON c.district_id = a.pk_city_id\nWHERE a.user_id = @actor_id AND a.IsDeleted = 0\nORDER BY a.isDefault DESC, a.ShipingId DESC;",
+        "note": "Buyers only.",
+        "apiKey": "accountShippingAddresses",
+        "endpoint": "Account/ShippingAddresses",
+        "kind": "check"
+      },
+      {
+        "title": "Save address",
+        "query": "-- Run in one transaction. When this becomes the default address (the first one always does):\nUPDATE dbo.Shipping_Address SET isDefault=0 WHERE user_id=@actor_id AND IsDeleted=0;\n-- Create:\nINSERT INTO dbo.Shipping_Address (company_id, user_id, OrgName, Address, pk_city_id, pk_state_id, PinCode, IsDeleted, created_date, contact_person_name, contact_person_email, contact_person_mobile, isDefault)\nVALUES (@company_id, @actor_id, @OrgName, @Address, @city_id, @state_id, @PinCode, 0, @now, @contact_person_name, @contact_person_email, @contact_person_mobile, @is_default);\n-- Edit:\nUPDATE dbo.Shipping_Address SET OrgName=@OrgName, Address=@Address, pk_city_id=@city_id, pk_state_id=@state_id, PinCode=@PinCode, contact_person_name=@contact_person_name, contact_person_email=@contact_person_email, contact_person_mobile=@contact_person_mobile, isDefault=@is_default, updated_date=@now\nWHERE ShipingId=@shipping_id AND user_id=@actor_id AND IsDeleted=0;",
+        "apiKey": "accountSaveShippingAddress",
+        "endpoint": "Account/SaveShippingAddress",
+        "kind": "write"
+      },
+      {
+        "title": "Delete address",
+        "query": "-- Run in one transaction.\nUPDATE dbo.Shipping_Address SET IsDeleted=1, isDefault=0, deleted_date=@now WHERE ShipingId=@shipping_id AND user_id=@actor_id AND IsDeleted=0;\n-- Only when it was the default address: the newest other one becomes the default.\nUPDATE dbo.Shipping_Address SET isDefault=1 WHERE ShipingId=(SELECT MAX(ShipingId) FROM dbo.Shipping_Address WHERE user_id=@actor_id AND IsDeleted=0);",
+        "note": "Orders already placed keep their copy of the address.",
+        "apiKey": "accountDeleteShippingAddress",
+        "endpoint": "Account/DeleteShippingAddress",
+        "kind": "write"
+      }
+    ]
+  },
+  {
+    "id": "device-renewals",
+    "name": "My Devices / Renew",
+    "events": [
+      {
+        "title": "Load devices to renew",
+        "query": "SELECT d.device_id, d.uid, d.imei, mk.device_make_name, md.device_model_name, v.next_recharge_date AS valid_to,\n       last_renewal.period AS renewed_period, o.period AS order_period, o.valid_to AS order_to\nFROM dbo.portal_device_master d\nLEFT JOIN dbo.master_device_make mk ON mk.pk_device_make_id = d.fk_device_make_id\nLEFT JOIN dbo.master_device_make_model md ON md.pk_device_model_id = d.fk_device_model_id\nOUTER APPLY (SELECT TOP (1) cv.next_recharge_date FROM dbo.customer_device_validity cv WHERE cv.fk_device_id = d.device_id ORDER BY cv.id DESC) v\nOUTER APPLY (\nSELECT TOP (1) p.period, p.valid_from, p.valid_to\nFROM dbo.account_device_request_item i\nJOIN dbo.account_device_request q ON q.id = i.request_id AND q.buyer_id = @actor_id\nJOIN dbo.account_device_plan p ON p.plan_id = q.product_id\nWHERE i.device_id = d.device_id\nORDER BY i.dispatched_at DESC\n) o\nOUTER APPLY (\n  SELECT TOP (1) r.period FROM dbo.account_renewal_item ri JOIN dbo.account_renewal r ON r.id = ri.renewal_id\n  WHERE ri.device_id = d.device_id AND r.buyer_id = @actor_id ORDER BY r.created_at DESC\n) last_renewal\nWHERE d.user_id = @actor_id AND d.is_deleted = 0 AND d.is_active = 1\nORDER BY v.next_recharge_date, d.device_id;",
+        "note": "Customers only. A device with an ordered plan but no valid_to is waiting for its activation and cannot be renewed yet.",
+        "apiKey": "accountRenewDevices",
+        "endpoint": "Account/RenewDevices",
+        "kind": "check"
+      },
+      {
+        "title": "Renewal plans for devices",
+        "query": "-- @today is the IST day. Selected devices must all be of @model_id.\nSELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @plan_owner_id AND p.model_id = @model_id AND p.is_active = 1 AND (p.valid_to IS NULL OR p.valid_to >= @today)\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;",
+        "note": "New days start after the running plan, else today. Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "apiKey": "accountRenewOptions",
+        "endpoint": "Account/RenewOptions",
+        "kind": "check"
+      },
+      {
+        "title": "Renew devices",
+        "query": "-- Run in one transaction. @renewal_no is RN- and the next number, taken under an application lock. @points is the bill total.\nINSERT INTO dbo.account_renewal (id, renewal_no, company_id, buyer_id, seller_id, plan_id, period, product_name, quantity, rate, hsn_code, seller_state_id, seller_state, seller_gst_no, buyer_state_id, buyer_state, is_intra_state, cgst_percent, sgst_percent, igst_percent, cgst_amount, sgst_amount, igst_amount, taxable, gst_amount, total, created_at)\nVALUES (@id, @renewal_no, @company_id, @actor_id, @seller_id, @plan_id, @period, @product_name, @quantity, @rate, @hsn_code, @seller_state_id, @seller_state, @seller_gst_no, @buyer_state_id, @buyer_state, @is_intra_state, @cgst_percent, @sgst_percent, @igst_percent, @cgst_amount, @sgst_amount, @igst_amount, @taxable, @gst_amount, @points, @now);\n-- Repeat for each device.\nINSERT INTO dbo.account_renewal_item (id, renewal_id, device_id, uid, imei, old_valid_to, valid_from, valid_to)\nVALUES (NEWID(), @id, @device_id, @uid, @imei, @old_valid_to, @valid_from, @valid_to);\nUPDATE dbo.customer_device_validity SET current_point_type=2, customer_recharge_date=@today, last_update_time=@today, next_recharge_date=@valid_to WHERE id=@validity_id;\n-- A device without a validity row gets a new one, and activated_at is saved for a device never activated before.\n-- Wallet of @actor_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance-@points, updated_at=@now\nWHERE user_id=@actor_id AND company_id=@company_id AND wallet_status='Active' AND wallet_balance-@points>=0;\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'DEBIT', @points, @description, @now, @actor_id, @actor_id, @now, 'SUCCESS', @seller_id\nFROM dbo.user_wallets WHERE user_id=@actor_id AND company_id=@company_id;",
+        "note": "Refused when a validity or the total differs from what the customer saw.",
+        "apiKey": "accountRenew",
+        "endpoint": "Account/Renew",
+        "kind": "write"
+      },
+      {
+        "title": "Load renewals",
+        "query": "-- @pageNumber defaults to 1, @pageSize to 10 (max 100).\n-- @side: 'sent' = my own, 'received' = those of my buyers (sellers only).\nSELECT r.id, r.renewal_no, r.product_name, r.period, r.quantity, r.rate, r.hsn_code, r.seller_state, r.buyer_state, r.seller_gst_no, r.is_intra_state,\n       r.cgst_amount, r.sgst_amount, r.igst_amount, r.taxable, r.gst_amount, r.total, r.created_at,\n       COALESCE(NULLIF(p.org_name, ''), NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))), ''), u.user_name) AS party_name, COUNT(*) OVER () AS total_rows\nFROM dbo.account_renewal r\nJOIN dbo.user_master u ON u.id = CASE WHEN @side = 'received' THEN r.buyer_id ELSE r.seller_id END\nLEFT JOIN dbo.user_profile p ON p.user_id = u.id\nWHERE ((@side = 'received' AND r.seller_id = @actor_id) OR (@side <> 'received' AND r.buyer_id = @actor_id))\nORDER BY r.created_at DESC, r.id\nOFFSET (@pageNumber - 1) * @pageSize ROWS FETCH NEXT @pageSize ROWS ONLY;",
+        "apiKey": "accountRenewals",
+        "endpoint": "Account/Renewals",
+        "kind": "check"
+      },
+      {
+        "title": "Devices of a renewal",
+        "query": "SELECT i.device_id, i.uid, i.imei, i.old_valid_to, i.valid_from, i.valid_to\nFROM dbo.account_renewal_item i\nJOIN dbo.account_renewal r ON r.id = i.renewal_id\nWHERE r.id = @renewal_id AND (r.buyer_id = @actor_id OR r.seller_id = @actor_id)\nORDER BY i.imei;",
+        "apiKey": "accountRenewalDevices",
+        "endpoint": "Account/RenewalDevices",
         "kind": "check"
       }
     ]
@@ -2068,8 +2357,7 @@
       {
         "title": "Bulk link devices",
         "query": "-- External communication API. No Unified Portal SQL is executed by this client call.",
-        "note": "Communication service endpoint, separate from /api.",
-        "apiKey": "commDevicesBulk",
+        "note": "Called by the backend during bulk upload, not by the UI. Communication service endpoint, separate from /api.",
         "endpoint": "devices/bulk",
         "kind": "note"
       }
