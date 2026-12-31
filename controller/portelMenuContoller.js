@@ -3,7 +3,7 @@ import { roleModel, moduleModel, menuModel } from "../models/index.js";
 import { userModulePaymentModel } from "../models/paymentModel.js";
 import { FLAGS, getEffectivePermissions, canShowDriverMenu } from "../utils/permission.js";
 import { isUuid } from "../utils/validate.js";
-import { canGiveModules, canMakeDevicePlans, canSubscribe, getWalletRole, isWalletBuyer } from "../utils/userType.js";
+import { canGiveModules, canSubscribe, getWalletRole, isWalletBuyer, isWalletSeller } from "../utils/userType.js";
 import { getInheritedModules, isFixedSidebarModule, isMenuClosedForRole, needsExplicitEdit } from "../utils/moduleAccess.js";
 
 export { isFixedSidebarModule };
@@ -149,8 +149,8 @@ export const buildUserMenus = async (userId, roleId, moduleId = null) => {
                 can_edit: true,
                 can_delete: true,
             }] : []),
-            // Price per device and plan, set only by the Manufacturer
-            ...(canMakeDevicePlans(role) ? [{
+            // Price per device and plan, set by every seller for their own buyers
+            ...(isWalletSeller(role) ? [{
                 id: 'device-plans',
                 label: 'Device Plan Master',
                 route: '/portal/device-plans',

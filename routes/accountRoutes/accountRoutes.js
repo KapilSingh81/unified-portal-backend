@@ -177,7 +177,7 @@ router.post("/DecideTopup", ctrl.DecideTopup);
  * @swagger
  * /api/Account/DevicePlans:
  *   get:
- *     summary: "Manufacturer: own device plans"
+ *     summary: "Seller: own device plans"
  *     tags: [Account]
  *     security:
  *       - bearerAuth: []
@@ -192,7 +192,7 @@ router.get("/DevicePlans", ctrl.DevicePlans);
  * @swagger
  * /api/Account/SaveDevicePlan:
  *   post:
- *     summary: "Manufacturer: add a plan, or replace one when plan_id is given. period = MONTHLY, QUARTERLY, HALF_YEARLY, ANNUAL or CUSTOM (with dates)"
+ *     summary: "Seller: add a plan, or replace one when plan_id is given. period = MONTHLY, QUARTERLY, HALF_YEARLY, ANNUAL or CUSTOM (with dates)"
  *     tags: [Account]
  *     security:
  *       - bearerAuth: []
@@ -220,7 +220,7 @@ router.post("/SaveDevicePlan", ctrl.SaveDevicePlan);
  * @swagger
  * /api/Account/DeleteDevicePlan:
  *   post:
- *     summary: "Manufacturer: remove a plan"
+ *     summary: "Seller: remove a plan"
  *     tags: [Account]
  *     security:
  *       - bearerAuth: []
@@ -242,7 +242,7 @@ router.post("/DeleteDevicePlan", ctrl.DeleteDevicePlan);
  * @swagger
  * /api/Account/Catalog:
  *   get:
- *     summary: "Buyer: device plans of the Manufacturer"
+ *     summary: "Buyer: device plans of their seller"
  *     tags: [Account]
  *     security:
  *       - bearerAuth: []

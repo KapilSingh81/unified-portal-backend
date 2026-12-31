@@ -38,7 +38,7 @@ export const account_topup = sequelize.define("account_topup", {
 ]));
 
 /**
- * Device plan of a Manufacturer: what one device of a model costs for a period, for everybody below.
+ * Device plan of a seller (manufacturer, dealer, reseller): what one device of a model costs for a period, for their direct buyers.
  * A plan is never changed in place: an edit closes the row (is_active = 0) and adds a new one, so old orders keep theirs.
  */
 export const account_device_plan = sequelize.define("account_device_plan", {

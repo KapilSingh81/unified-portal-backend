@@ -8,13 +8,13 @@ import { addDays, daysLeft, GRACE_DAYS } from "../../utils/devicePlan.js";
 import { getWalletRole, USER_TYPES } from "../../utils/userType.js";
 import { isUuid } from "../../utils/validate.js";
 import {
-  fail, getSellerTax, indiaDay, makeBill, MAX_QTY, NAME_SQL, ok, paged, paging, planDates, planRows, requireBuyer, requirePlanOwner, requireSeller, select,
+  fail, getSellerTax, indiaDay, makeBill, MAX_QTY, NAME_SQL, ok, paged, paging, planDates, planRows, requireBuyer, requireSeller, select,
 } from "./accountService.js";
 import { findAddresses } from "./shippingAddressService.js";
 import { movePoints, toPaise } from "./walletService.js";
 
 /**
- * Renewal of the devices a customer has. The customer picks devices of one model and one of the Manufacturer's plans
+ * Renewal of the devices a customer has. The customer picks devices of one model and one of their seller's plans
  * for it; points go off the wallet like for an order, and the new last day is saved at once, as nothing has to be sent.
  */
 
@@ -110,8 +110,7 @@ const prepare = async (deviceIds, actor, seller, transaction) => {
   const waiting = devices.find((device) => device.waiting);
   if (waiting) fail(409, `Device ${waiting.imei} is not activated yet. Its plan starts when it is fitted and activated`);
   if (new Set(devices.map((device) => device.model_id)).size > 1) fail(400, "Select devices of one model at a time");
-  const owner = await requirePlanOwner(actor.user);
-  const plans = (await planRows(owner.id, { orderable: true, transaction })).filter((plan) => plan.model_id === devices[0].model_id);
+  const plans = (await planRows(seller.id, { orderable: true, transaction })).filter((plan) => plan.model_id === devices[0].model_id);
   const from = await getSellerTax(seller.id, `${seller.name} has not added their state yet, so GST cannot be calculated`, transaction);
   // Nothing is shipped: the customer's state is that of the default shipping address, else of the profile
   const [address] = await findAddresses(actor.user.id, { transaction });
@@ -124,7 +123,7 @@ const prepare = async (deviceIds, actor, seller, transaction) => {
 /** What one plan means for the devices: new days, bill, or the reason it cannot be used. */
 const makeOption = (plan, { devices, from, to }) => {
   const dates = devices.map((device) => ({ device_id: device.device_id, ...renewalDates(plan, device.valid_to) }));
-  const error = plan.gst_id === null ? "The manufacturer has not set the GST rate of this plan yet" : dates.find((row) => row.error)?.error ?? null;
+  const error = plan.gst_id === null ? "Your seller has not set the GST rate of this plan yet" : dates.find((row) => row.error)?.error ?? null;
   const option = { plan_id: plan.plan_id, period: plan.period, price: plan.price, error };
   if (error) return { ...option, devices: [], bill: null };
   return {
@@ -141,7 +140,7 @@ export const getRenewDevices = async (actor) => {
   return ok("Devices", { grace_days: GRACE_DAYS, devices: devices.map(({ validity_id, ...device }) => device) });
 };
 
-/** Every running plan of the Manufacturer for the chosen devices, with the new last days and the bill. */
+/** Every running plan of the seller for the chosen devices, with the new last days and the bill. */
 export const getRenewOptions = async (body, actor) => {
   const seller = await requireCustomer(actor);
   const order = await prepare(readIds(body.device_ids), actor, seller);

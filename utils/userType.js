@@ -114,11 +114,8 @@ export const getWalletRole = (role) => {
     return [USER_TYPES.MANUFACTURER, USER_TYPES.DEALER, USER_TYPES.RESELLER, USER_TYPES.CUSTOMER].includes(type) ? type : null;
 };
 
-/** Collects UPI payments from the level below: Manufacturer, Dealer and Reseller. */
+/** Makes device plans for the level below and collects its UPI payments: Manufacturer, Dealer and Reseller. */
 export const isWalletSeller = (role) => !['CUSTOMER', null].includes(getWalletRole(role));
-
-/** Only the Manufacturer makes device plans; the whole chain below orders on them. */
-export const canMakeDevicePlans = (role) => getWalletRole(role) === USER_TYPES.MANUFACTURER;
 
 /** Buys points and devices from the level above: Dealer, Reseller and Customer. */
 export const isWalletBuyer = (role) => !['MANUFACTURER', null].includes(getWalletRole(role));

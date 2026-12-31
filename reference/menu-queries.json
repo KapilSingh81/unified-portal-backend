@@ -2054,7 +2054,7 @@
       {
         "title": "Load plans and stock",
         "query": "SELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @actor_id AND p.is_active = 1\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;\n\nSELECT fk_device_make_id, fk_device_model_id, COUNT(*) AS stock FROM dbo.portal_device_master\nWHERE user_id = @actor_id AND is_deleted = 0 AND is_active = 1 GROUP BY fk_device_make_id, fk_device_model_id;",
-        "note": "Manufacturer only.",
+        "note": "Sellers only: Manufacturer, Dealer and Reseller. Each sees and changes only their own plans.",
         "apiKey": "accountDevicePlans",
         "endpoint": "Account/DevicePlans",
         "kind": "check"
@@ -2062,7 +2062,7 @@
       {
         "title": "Save plan",
         "query": "-- Run in one transaction. An edit closes the old plan and adds a new one, so old orders keep theirs.\nUPDATE dbo.account_device_plan SET is_active=0, closed_at=@now WHERE plan_id=@old_plan_id AND seller_id=@actor_id AND is_active=1;\nINSERT INTO dbo.account_device_plan (seller_id, make_id, model_id, period, valid_from, valid_to, price, is_active, created_at)\nVALUES (@actor_id, @make_id, @model_id, @period, @valid_from, @valid_to, @price, 1, @now);\n-- Bind @plan_id to the generated account_device_plan.plan_id.\nINSERT INTO dbo.account_device_plan_gst (plan_id, gst_id) VALUES (@plan_id, @gst_id);",
-        "note": "Period: MONTHLY, QUARTERLY, HALF_YEARLY, ANNUAL or CUSTOM; only CUSTOM has dates. The Manufacturer needs a state in the profile.",
+        "note": "Period: MONTHLY, QUARTERLY, HALF_YEARLY, ANNUAL or CUSTOM; only CUSTOM has dates. The seller needs a state in the profile.",
         "apiKey": "accountSaveDevicePlan",
         "endpoint": "Account/SaveDevicePlan",
         "kind": "write"
@@ -2083,8 +2083,8 @@
     "events": [
       {
         "title": "Plans to order",
-        "query": "-- @today is the IST day.\nSELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @plan_owner_id AND p.is_active = 1 AND (p.valid_to IS NULL OR p.valid_to >= @today)\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;\n\n-- Stock of the seller; for a dealer's customer also run it for @plan_owner_id.\nSELECT fk_device_make_id, fk_device_model_id, COUNT(*) AS stock FROM dbo.portal_device_master\nWHERE user_id = @seller_id AND is_deleted = 0 AND is_active = 1 GROUP BY fk_device_make_id, fk_device_model_id;",
-        "note": "@seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "query": "-- @today is the IST day.\nSELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @plan_owner_id AND p.is_active = 1 AND (p.valid_to IS NULL OR p.valid_to >= @today)\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;\n\n-- Stock of the seller; for a dealer's customer the API also shows the stock of the Manufacturer above.\nSELECT fk_device_make_id, fk_device_model_id, COUNT(*) AS stock FROM dbo.portal_device_master\nWHERE user_id = @seller_id AND is_deleted = 0 AND is_active = 1 GROUP BY fk_device_make_id, fk_device_model_id;",
+        "note": "@seller_id is the direct seller of the login user, found through parentId. Plans are those of the direct seller, so @plan_owner_id is the same user.",
         "apiKey": "accountCatalog",
         "endpoint": "Account/Catalog",
         "kind": "check"
@@ -2092,7 +2092,7 @@
       {
         "title": "Bill before ordering",
         "query": "SELECT p.plan_id, p.price, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.plan_id = @plan_id AND p.seller_id = @plan_owner_id AND p.is_active = 1;\n\nSELECT pr.pk_state_id AS seller_state_id, s.StateName AS seller_state, pr.gst_no FROM dbo.user_profile pr\nJOIN dbo.State_Master s ON s.StateId = pr.pk_state_id WHERE pr.user_id = @seller_id;\n\nSELECT ShipingId, pk_state_id AS ship_state_id FROM dbo.Shipping_Address WHERE ShipingId = @shipping_id AND user_id = @actor_id AND IsDeleted = 0;",
-        "note": "Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "note": "Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller of the login user, found through parentId. Plans are those of the direct seller, so @plan_owner_id is the same user.",
         "apiKey": "accountOrderBill",
         "endpoint": "Account/OrderBill",
         "kind": "check"
@@ -2115,7 +2115,7 @@
       {
         "title": "Place order",
         "query": "-- Run in one transaction. @request_no is DR- and the next number, taken under an application lock. @points is the bill total.\nINSERT INTO dbo.account_device_request (id, request_no, company_id, buyer_id, seller_id, product_id, product_name, quantity, dispatched_qty, rate, gst_percent, taxable, gst_amount, total, refunded, status, remarks, created_at, updated_at)\nVALUES (@id, @request_no, @company_id, @actor_id, @seller_id, @plan_id, @product_name, @quantity, 0, @rate, @gst_percent, @taxable, @gst_amount, @points, 0, 'PENDING', @remarks, @now, @now);\nINSERT INTO dbo.account_order_bill (request_id, shipping_id, ship_name, ship_address, ship_city, ship_state_id, ship_state, ship_pin, ship_contact, ship_mobile, seller_state_id, seller_state, seller_gst_no, is_intra_state, hsn_code, cgst_percent, sgst_percent, igst_percent, cgst_amount, sgst_amount, igst_amount)\nVALUES (@id, @shipping_id, @ship_name, @ship_address, @ship_city, @ship_state_id, @ship_state, @ship_pin, @ship_contact, @ship_mobile, @seller_state_id, @seller_state, @seller_gst_no, @is_intra_state, @hsn_code, @cgst_percent, @sgst_percent, @igst_percent, @cgst_amount, @sgst_amount, @igst_amount);\n-- Wallet of @actor_id. The API first adds an empty wallet row when there is none. Zero rows changed means not enough points or an inactive wallet: roll back.\nUPDATE dbo.user_wallets SET wallet_balance=wallet_balance-@points, updated_at=@now\nWHERE user_id=@actor_id AND company_id=@company_id AND wallet_status='Active' AND wallet_balance-@points>=0;\nINSERT INTO dbo.user_wallet_transactions (transaction_id, company_id, wallet_id, transaction_type, amount, description, transaction_time, post_by, posted_by, posted_date, transaction_status, receiver_user_id)\nSELECT NEWID(), company_id, wallet_id, 'DEBIT', @points, @description, @now, @actor_id, @actor_id, @now, 'SUCCESS', @seller_id\nFROM dbo.user_wallets WHERE user_id=@actor_id AND company_id=@company_id;",
-        "note": "Quantity 1 to 1000. Refused when the total differs from the bill the buyer saw. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "note": "Quantity 1 to 1000. Refused when the total differs from the bill the buyer saw. @seller_id is the direct seller of the login user, found through parentId. Plans are those of the direct seller, so @plan_owner_id is the same user.",
         "apiKey": "accountAddRequest",
         "endpoint": "Account/AddRequest",
         "kind": "write"
@@ -2196,7 +2196,7 @@
       {
         "title": "Renewal plans for devices",
         "query": "-- @today is the IST day. Selected devices must all be of @model_id.\nSELECT p.plan_id, p.make_id, p.model_id, mk.device_make_name, md.device_model_name, p.period, p.valid_from, p.valid_to, p.price,\n       g.Pk_gst_id AS gst_id, g.HSN_CODE, g.CGST, g.SGST, g.IGST\nFROM dbo.account_device_plan p\nJOIN dbo.master_device_make mk ON mk.pk_device_make_id = p.make_id AND mk.is_deleted = 0\nJOIN dbo.master_device_make_model md ON md.pk_device_model_id = p.model_id AND md.is_deleted = 0\nLEFT JOIN dbo.account_device_plan_gst pg ON pg.plan_id = p.plan_id\nLEFT JOIN dbo.Master_GST g ON g.Pk_gst_id = pg.gst_id AND g.IsDeleted = 0\nWHERE p.seller_id = @plan_owner_id AND p.model_id = @model_id AND p.is_active = 1 AND (p.valid_to IS NULL OR p.valid_to >= @today)\nORDER BY mk.device_make_name, md.device_model_name, p.period, p.valid_from;",
-        "note": "New days start after the running plan, else today. Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller and @plan_owner_id the Manufacturer above the login user; the API finds both through parentId.",
+        "note": "New days start after the running plan, else today. Same state: CGST + SGST, another state: IGST. The bill is worked out in code from price x quantity. @seller_id is the direct seller of the login user, found through parentId. Plans are those of the direct seller, so @plan_owner_id is the same user.",
         "apiKey": "accountRenewOptions",
         "endpoint": "Account/RenewOptions",
         "kind": "check"

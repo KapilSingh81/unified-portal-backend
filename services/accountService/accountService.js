@@ -11,7 +11,7 @@ import { logAction } from "../../utils/auditLog.js";
 import { isValidDate } from "../../utils/helper.js";
 import { getDirectUserIds } from "../../utils/moduleAccess.js";
 import { linkDeviceWithCustomer } from "../../utils/portalHelpers.js";
-import { canMakeDevicePlans, getWalletRole, isWalletBuyer as isBuyer, isWalletSeller } from "../../utils/userType.js";
+import { canSubscribe, getWalletRole, isWalletBuyer as isBuyer, isWalletSeller } from "../../utils/userType.js";
 import { isUuid } from "../../utils/validate.js";
 import { findAddresses } from "./shippingAddressService.js";
 import { AccountError, fromPaise, getBalance, movePoints, toPaise } from "./walletService.js";
@@ -20,6 +20,7 @@ import { AccountError, fromPaise, getBalance, movePoints, toPaise } from "./wall
  * Account section. Every user pays their direct seller by UPI or in cash and gets the same number of points (1 rupee = 1 point);
  * the points pay for device requests, which also go only to that seller:
  * Dealer / Reseller -> Manufacturer, Customer -> their dealer, or the Manufacturer when they have none.
+ * Every seller has their own device plans, and a buyer orders and renews only on those of their direct seller.
  * The Manufacturer is the top of the chain: they only sell. Admin has no account.
  */
 
@@ -43,10 +44,6 @@ export const select = (sql, replacements, transaction) =>
 
 export const requireSeller = (actor) => {
   if (!isWalletSeller(actor.user.role)) fail(403, "Only a seller can do this");
-};
-
-const requirePlanMaker = (actor) => {
-  if (!canMakeDevicePlans(actor.user.role)) fail(403, "Only the Manufacturer can manage device plans");
 };
 
 /** Everybody above this user, nearest first. */
@@ -76,9 +73,8 @@ const nearest = (chain, fits) => {
 /** The one seller this user pays and orders from, or null. */
 export const findSeller = async (user) => (isBuyer(user.role) ? nearest(await loadChain(user), isWalletSeller) : null);
 
-/** The Manufacturer whose device plans this user orders on, also when a dealer is the seller. */
-export const requirePlanOwner = async (user) =>
-  nearest(await loadChain(user), canMakeDevicePlans) ?? fail(400, "No active Manufacturer is linked to your account");
+/** The Manufacturer at the top of this user's chain, also when a dealer is the seller; null when there is no active one. */
+const findManufacturer = async (user) => nearest(await loadChain(user), canSubscribe);
 
 export const requireBuyer = async (actor) => {
   if (!isBuyer(actor.user.role)) fail(403, "Your role does not buy points or devices");
@@ -417,7 +413,7 @@ const loadStock = async (userId) => {
 };
 
 export const getMyPlans = async (actor) => {
-  requirePlanMaker(actor);
+  requireSeller(actor);
   const [plans, stockOf] = await Promise.all([planRows(actor.user.id), loadStock(actor.user.id)]);
   return ok("Device plans", plans.map((plan) => ({ ...plan, stock: stockOf(plan) })));
 };
@@ -427,7 +423,7 @@ const closePlan = (planId, sellerId, transaction) => account_device_plan.update(
 );
 
 export const savePlan = async (body, actor) => {
-  requirePlanMaker(actor);
+  requireSeller(actor);
   const { plan_id = null, model_id, period } = body;
   if (plan_id !== null && !Number.isSafeInteger(plan_id)) fail(400, "Plan is not valid");
   if (!MONTHS[period] && period !== "CUSTOM") fail(400, "Select a plan type");
@@ -469,7 +465,7 @@ export const savePlan = async (body, actor) => {
 };
 
 export const deletePlan = async (body, actor) => {
-  requirePlanMaker(actor);
+  requireSeller(actor);
   if (!Number.isSafeInteger(body.plan_id)) fail(400, "Plan is required");
   const [closed] = await closePlan(body.plan_id, actor.user.id);
   if (closed !== 1) fail(404, "Plan not found. Refresh the list");
@@ -479,13 +475,13 @@ export const deletePlan = async (body, actor) => {
 
 // ---------------------------------------------------------------- device requests
 
-/** Plans of the Manufacturer with the devices available; the order itself goes to the buyer's own seller. */
+/** Plans of the buyer's own seller with the devices available. */
 export const getCatalog = async (actor) => {
   const seller = await requireBuyer(actor);
-  const owner = await requirePlanOwner(actor.user);
+  const manufacturer = await findManufacturer(actor.user);
   // The seller sends the devices; a dealer's customer also sees what the Manufacturer has
-  const holders = seller.id === owner.id ? [seller] : [seller, owner];
-  const [plans, ...stocks] = await Promise.all([planRows(owner.id, { orderable: true }), ...holders.map((holder) => loadStock(holder.id))]);
+  const holders = !manufacturer || seller.id === manufacturer.id ? [seller] : [seller, manufacturer];
+  const [plans, ...stocks] = await Promise.all([planRows(seller.id, { orderable: true }), ...holders.map((holder) => loadStock(holder.id))]);
   return ok("Device plans", plans.map((plan) => ({
     ...plan, available: holders.map((holder, i) => ({ name: holder.name, qty: stocks[i](plan) })),
   })));
@@ -494,11 +490,10 @@ export const getCatalog = async (actor) => {
 /** Checks the plan, quantity and address of an order and works out its bill. */
 const prepareOrder = async ({ plan_id, quantity, shipping_id }, actor, seller, transaction) => {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QTY) fail(400, `Quantity must be from 1 to ${MAX_QTY}`);
-  const owner = await requirePlanOwner(actor.user);
-  const plan = (await planRows(owner.id, { orderable: true, transaction })).find((row) => row.plan_id === plan_id);
+  const plan = (await planRows(seller.id, { orderable: true, transaction })).find((row) => row.plan_id === plan_id);
   // An edited plan has a new id, so an order can never be placed at an old price
   if (!plan) fail(409, "This plan has changed or is no longer available. Open the form again");
-  if (plan.gst_id === null) fail(409, `${owner.name} has not set the GST rate of this plan yet`);
+  if (plan.gst_id === null) fail(409, `${seller.name} has not set the GST rate of this plan yet`);
   if (!Number.isSafeInteger(shipping_id)) fail(400, "Select a shipping address");
   const [address] = await findAddresses(actor.user.id, { id: shipping_id, transaction });
   if (!address) fail(400, "Shipping address not found. Select another one");
