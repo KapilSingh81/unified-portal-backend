@@ -8,6 +8,7 @@ import { userModel } from "../models/userModel.js";
 import { revokedTokenModel } from "../models/revokedTokenModel.js";
 import ResponseService from "../utils/httpService.js";
 import { isUuid } from "../utils/validate.js";
+import { canCreateUsers } from "../utils/userType.js";
 import { closeSession, DEVICE_LIMIT_MESSAGE, deviceLimitError, openSession } from "../services/authService/sessionService.js";
 import { isValidFcmToken, registerFcmToken, removeSessionFcmToken } from "../services/notificationService/fcmService.js";
 
@@ -88,7 +89,7 @@ export const login = async (req, res) => {
         delete user.password;
         delete user.role_id;
         delete user.company_id;
-        return ResponseService.success(res, 'Login successfully', { user, token, is_subchild_create: !!isUser.is_subchild_create, ...(fcm_token && { fcm_registered: fcmRegistered }) });
+        return ResponseService.success(res, 'Login successfully', { user, token, is_subchild_create: canCreateUsers(isUser), ...(fcm_token && { fcm_registered: fcmRegistered }) });
     } catch (err) {
         console.error(err.message);
         return ResponseService.error(res, err.message);

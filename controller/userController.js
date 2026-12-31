@@ -13,7 +13,7 @@ import { getActor, getSubtreeIds, provisionEmployee } from "../utils/helper.js";
 import { containsPattern, findPage, readPaging } from "../utils/listPaging.js";
 import { saveUploadedAsset } from "../utils/portalHelpers.js";
 import {
-    allowedTypesFor, canAssignRole, canGiveModules, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
+    allowedTypesFor, canAssignRole, canCreateUsers, canGiveModules, canHaveSubUsers, canSubscribe, isValidMobile, readProfile, roleCategoryOf, roleTypeOf, USER_TYPES,
 } from "../utils/userType.js";
 
 const SAFE_ATTRS = { exclude: ['password'] };
@@ -87,7 +87,7 @@ const Create = async (req, res) => {
     try {
         const actor = await getActor(req.userId);
         if (!actor) return ResponseService.notFound(res, 'Creator not found');
-        if (!actor.isAdmin && !actor.user.is_subchild_create) {
+        if (!actor.isAdmin && !canCreateUsers(actor.user)) {
             return ResponseService.error(res, 'You are not allowed to create users', 403);
         }
 
@@ -118,7 +118,8 @@ const Create = async (req, res) => {
         const role = await roleModel.findOne({ where: { id: role_id, company_id, is_deleted: false } });
         if (!role) return ResponseService.notFound(res, 'Role not found for this company');
 
-        // Admin -> Manufacturer; Manufacturer -> any role of the company except Manufacturer and Admin; Dealer, Reseller -> Customer
+        // Admin -> Manufacturer; Manufacturer -> any role of the company except Manufacturer and Admin;
+        // Dealer, Reseller -> Customer, or the same as a Manufacturer when is_subchild_create is on
         if (!canAssignRole(actor, role)) {
             return ResponseService.forbidden(res, 'You are not allowed to create a user with this role');
         }

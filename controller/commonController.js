@@ -9,7 +9,7 @@ import ResponseService from "../utils/httpService.js";
 import { fillVehicleNames } from "../utils/vehicleName.js";
 import { isUuid } from "../utils/validate.js";
 import { parseDateTime, getActor, getSubtreeIds, USER_ROLE, withRoleName } from "../utils/helper.js";
-import { canManageRole, getFitmentOwnerId, getOwnerId, isExternalRole, isInternalStaffRole, canSubscribe, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
+import { canManageRole, getFitmentOwnerId, getOwnerId, hasOwnTeam, isExternalRole, isInternalStaffRole, canSubscribe, roleCategoryOf, roleIdsWhere, seesAllRoles } from "../utils/userType.js";
 import { ADMIN_ROLES } from "../utils/permission.js";
 import { tableEventDataLogModel } from "../models/tableEventDataLogModel.js";
 
@@ -80,13 +80,13 @@ const moduleUserFilter = async (userId) => {
 };
 
 /**
- * Resellers and customers of the Manufacturer, for itself and for the user that works for it; the usual module filter for everyone else.
+ * Resellers and customers of a firm with its own team (hasOwnTeam), for itself and for the user that works for it; the usual module filter for everyone else.
  * ownerIdOf: getOwnerId (Staff: stock, vehicle, driver) or getFitmentOwnerId (Technician: fitment).
  */
 const workUserFilter = async (userId, ownerIdOf) => {
     const actor = await getActor(userId);
     const ownerId = actor && !actor.isAdmin ? await ownerIdOf(actor.user) : userId;
-    if (!actor || (ownerId === actor.user.id && (actor.isAdmin || !canSubscribe(actor.user.role)))) return moduleUserFilter(userId);
+    if (!actor || (ownerId === actor.user.id && (actor.isAdmin || !hasOwnTeam(actor.user)))) return moduleUserFilter(userId);
     return { parentId: ownerId, role_id: { [Op.in]: await roleIdsWhere(actor.user.company_id, isExternalRole) } };
 };
 

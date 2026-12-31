@@ -17,7 +17,7 @@ export const USER_TYPES = {
 
 const ALIASES = { MANUFACTURE: 'MANUFACTURER', DEALERRESELLER: 'DEALER', DISTRIBUTOR: 'DEALER', DISTRIBUTER: 'DEALER' };
 
-/** Which user types each creator can add. Admin is handled separately. */
+/** Which user types each creator can add. Admin is handled separately; see hasOwnTeam for a dealer / reseller with every role. */
 const CHILD_TYPES = {
     MANUFACTURER: ['STAFF', 'DEALER', 'RESELLER', 'CUSTOMER', 'INSTALLER'],
     DEALER: ['CUSTOMER'],
@@ -82,25 +82,34 @@ export const roleIdsWhere = async (companyId, test) => {
     return roles.filter(test).map((role) => role.id);
 };
 
-/** Id of the active Manufacturer that created this user, else the user's own id. */
-const manufacturerIdOf = async (user) => {
+/** Id of the active Manufacturer, Dealer or Reseller that created this user, else the user's own id. */
+const employerIdOf = async (user) => {
     if (!user.parentId) return user.id;
     const parent = (await getActor(user.parentId))?.user;
     const sameCompany = String(parent?.company_id).toLowerCase() === String(user.company_id).toLowerCase();
-    return parent && sameCompany && canSubscribe(parent.role) ? parent.id : user.id;
+    return parent && sameCompany && isWalletSeller(parent.role) ? parent.id : user.id;
 };
 
 /**
- * The user this user does stock, vehicle and driver work for: internal Staff works for its Manufacturer,
+ * The user this user does stock, vehicle and driver work for: internal Staff works for the firm that created it,
  * everyone else for themselves. `user` needs id, parentId, company_id and role.
  */
-export const getOwnerId = async (user) => (isInternalStaffRole(user.role) ? manufacturerIdOf(user) : user.id);
+export const getOwnerId = async (user) => (isInternalStaffRole(user.role) ? employerIdOf(user) : user.id);
 
-/** The same for fitment work, which only the Technician does for its Manufacturer. */
-export const getFitmentOwnerId = async (user) => (isTechnicianRole(user.role) ? manufacturerIdOf(user) : user.id);
+/** The same for fitment work, which only the Technician does for the firm that created it. */
+export const getFitmentOwnerId = async (user) => (isTechnicianRole(user.role) ? employerIdOf(user) : user.id);
 
 /** Dealer, Distributor and Reseller: firms that have their own customers. */
 export const isResellerRole = (role) => [USER_TYPES.DEALER, USER_TYPES.RESELLER].includes(roleTypeOf(role));
+
+/**
+ * is_subchild_create of a dealer / reseller: false = creates only customers, true = every role a Manufacturer can create.
+ * For every other user it means: may create users at all.
+ */
+export const hasOwnTeam = (user) => canSubscribe(user.role) || (isResellerRole(user.role) && !!user.is_subchild_create);
+
+/** Has the Create User button. A dealer / reseller can always create at least customers. */
+export const canCreateUsers = (user) => isResellerRole(user.role) || !!user.is_subchild_create;
 
 /** Who has the Module Access page: a Manufacturer for their users, a dealer / distributor / reseller for their customers. */
 export const canGiveModules = (role) => canSubscribe(role) || isResellerRole(role);
@@ -123,6 +132,7 @@ export const isWalletBuyer = (role) => !['MANUFACTURER', null].includes(getWalle
 /** Types this actor can create; null = role has no known type (old "User role only" rule applies). */
 export const allowedTypesFor = (actor) => {
     if (actor.isAdmin) return ADMIN_CHILD_TYPES;
+    if (hasOwnTeam(actor.user)) return CHILD_TYPES.MANUFACTURER;
     const type = roleTypeOf(actor.user.role);
     return type ? CHILD_TYPES[type] : null;
 };

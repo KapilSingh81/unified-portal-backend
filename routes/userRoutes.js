@@ -18,10 +18,11 @@ const userRouter = express.Router();
  *     summary: Create a user
  *     description: >
  *       Admin can always create users. A non-admin can create users only if
- *       is_subchild_create is true for them. The new user's parentId is always
+ *       is_subchild_create is true for them; a Dealer or Reseller always can. The new user's parentId is always
  *       the logged-in creator. Admin creates Manufacturers; a Manufacturer creates Staff,
- *       Dealer, Reseller and Customer; a Dealer or Reseller creates Customers. A non-admin
- *       creates users only inside their own company.
+ *       Dealer, Reseller and Customer; a Dealer or Reseller creates Customers,
+ *       or the same roles as a Manufacturer when is_subchild_create is true for them.
+ *       A non-admin creates users only inside their own company.
  *     tags: [User]
  *     security:
  *       - bearerAuth: []
@@ -65,7 +66,9 @@ const userRouter = express.Router();
  *               is_subchild_create:
  *                 type: boolean
  *                 default: false
- *                 description: If true, the new user can create their own sub-users
+ *                 description: >
+ *                   If true, the new user can create their own sub-users.
+ *                   Dealer and Reseller: false = only customers, true = every role a Manufacturer can create.
  *               profile:
  *                 type: object
  *                 description: >
